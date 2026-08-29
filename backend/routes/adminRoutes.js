@@ -1,0 +1,27 @@
+// backend/routes/adminRoutes.js
+
+const express = require('express');
+const router = express.Router();
+const {
+  adminLogin,
+  verifyAdminOtp,
+  resendAdminOtp,
+  getKycRequests,
+  viewDocumentFile,
+  updateKycStatus,
+  getAuditLogs
+} = require('../controllers/adminController');
+const { authMiddleware, adminAuthMiddleware } = require('../middleware/auth');
+
+// Auth routes (unprotected / pre-auth)
+router.post('/login', adminLogin);
+router.post('/verify-otp', authMiddleware, verifyAdminOtp);
+router.post('/resend-otp', authMiddleware, resendAdminOtp);
+
+// Protected Admin Portal routes
+router.get('/kyc-requests', adminAuthMiddleware, getKycRequests);
+router.get('/documents/:filename', adminAuthMiddleware, viewDocumentFile);
+router.put('/kyc-requests/:id/status', adminAuthMiddleware, updateKycStatus);
+router.get('/activity-logs', adminAuthMiddleware, getAuditLogs);
+
+module.exports = router;
