@@ -1,9 +1,84 @@
 # KAIJS Bank - KYC Update Portal & Admin Audit System
 
-A full-stack KYC (Know Your Customer) update portal and Admin Management Audit system.
-React (Vite) frontend + Node.js/Express backend + MySQL database, with JWT auth, AES-256 encryption of sensitive customer data, Multer document uploads, Admin OTP authentication, document image viewer, and strict client IP security audit logging.
+A full-stack KYC (Know Your Customer) update portal and Admin Management Audit system built for **KAIJS Bank**.
 
-## Folder Structure
+**Tech Stack**: React (Vite) frontend + Node.js/Express backend + MySQL database, JWT authentication, AES-256 encryption for customer PII, Multer document uploads, Admin OTP verification, interactive document zoom viewer, and strict client IP security audit logging.
+
+---
+
+## Complete KYC Workflow (7 Steps)
+
+```
+Login & Captcha ➔ Login OTP ➔ [1] Aadhaar Verification ➔ [2] Address Verification ➔ [3] PAN Verification ➔ [4] Aadhaar–PAN Linkage ➔ [5] Upload Documents ➔ [6] Review & Confirm ➔ [7] Final Submit ➔ Success Page
+```
+
+### 1. Customer Authentication
+- **Step 1: Login** &mdash; Enter Customer Number (`CUST1001`, `CUST1002`, `CUST1003`, `CUST1004`) + 10-digit Registered Mobile Number + Terms & Conditions consent checkbox + dynamic server captcha challenge.
+- **Step 2: Login OTP Verification** &mdash; Enter 6-digit OTP sent to the registered mobile number (2-minute countdown timer + resend OTP support).
+
+### 2. KYC Submission Steps
+1. **Aadhaar Verification** (`/verify-aadhaar`)
+   - Enter 12-digit Aadhaar Card number.
+   - Click **Send OTP** and verify the 6-digit Aadhaar authentication OTP in modal.
+   - Displays a persistent green `✓ Verified` badge upon successful authentication.
+2. **Address Verification** (`/address-verification`)
+   - Question: *"Is your current address the same as your Aadhaar address?"*
+   - If **Yes**: Saves selection and proceeds directly to PAN verification.
+   - If **No**: Dynamically opens current address form with dependent **State ➔ City** dropdowns (**Maharashtra** [32 cities] & **Karnataka** [8 cities]), House/Flat No, Street/Landmark, 6-digit PIN code, and District.
+3. **PAN Verification** (`/verify-pan`)
+   - Enter 10-character alphanumeric PAN Card number (auto-uppercase).
+   - Click **Send OTP** and verify the 6-digit PAN authentication OTP in modal.
+   - Displays a persistent green `✓ Verified` badge upon successful verification.
+4. **Aadhaar–PAN Linkage Status** (`/aadhaar-pan-link`)
+   - Question: *"Is your Aadhaar linked with your PAN?"*
+   - If **No**: Progression is strictly blocked, the Continue button is disabled, and an alert is displayed prompting the customer to complete linking.
+   - If **Yes**: Enables progression to Document Upload.
+5. **Upload Documents** (`/upload-documents`)
+   - Mandatory personal fields: **Occupation** and **Annual Income**.
+   - Mandatory document uploads (JPG/JPEG/PNG, max 5 MB):
+     - PAN Card copy
+     - Aadhaar Front copy
+     - Aadhaar Back copy
+   - Real-time client-side image preview for each uploaded document.
+6. **Review & Confirm** (`/review-confirm`)
+   - Comprehensive summary displaying all entered information prior to submission:
+     - **Address Details**: Shows confirmation of Aadhaar address or full itemized current address.
+     - **Personal / KYC Details**: Displays entered Occupation and Annual Income.
+     - **Uploaded Documents**: Displays document thumbnails with filename and file size.
+   - **Interactive Zoom Viewer**: Tap/click on any document thumbnail to open a full-screen image preview.
+7. **Final Submit** (`/final-submit`)
+   - Review confirmation declaration checkbox.
+   - Click **Submit KYC** &mdash; Automatically upserts profile in MySQL `customer_details` with AES-256 encryption, generates a unique Request ID (e.g. `KYC-2026-XXXXXX`), and logs security activity.
+8. **Success Page** (`/success`)
+   - Clean, centered banking card displaying success badge and the generated **Request Reference ID**.
+
+---
+
+## Admin Portal & Security IP Audit System
+
+- **Admin Login** (`/admin/login`): Secure sign-in with Admin Username + Password, followed by 6-digit Admin mobile OTP verification.
+- **KYC Applications Dashboard** (`/admin/dashboard`):
+  - List and search all submitted customer applications.
+  - Filter applications by status: `SUBMITTED`, `IN_REVIEW`, `APPROVED`, `REJECTED`.
+  - Update application status in real-time.
+  - Review decrypted customer profile data.
+  - View full document images with built-in modal zoom.
+  - Dedicated **Download Document File** feature.
+- **Security Audit Logs (IP Tracking)**:
+  - Tracks and records actor, action, timestamp, and client IP address for all audit events.
+  - **Clean IP Display**: Automatically normalizes loopback addresses (`127.0.0.1 (Localhost / Office LAN)`).
+  - **Dedicated Action Badges**:
+    - `VIEW DOCUMENT`
+    - `DOWNLOAD DOC`
+    - `REVIEW APP`
+    - `UPDATE STATUS`
+    - `ADMIN AUTH`
+  - **Filter Action**: Filter audit trail by Views, Downloads, Application Reviews, Status Updates, or Authentication.
+  - **Instant Refresh**: Instant logs refresh button without full page reload.
+
+---
+
+## Project Structure
 
 ```
 kyc-portal/
@@ -14,17 +89,17 @@ kyc-portal/
 │   ├── routes/            # Express route definitions (auth, customer, docs, kyc, admin)
 │   ├── utils/             # AES-256 encryption, OTP generator, IP activity logger
 │   ├── database/          # schema.sql + seed.js
-│   ├── uploads/           # uploaded KYC document images land here
-│   ├── .env.example
+│   ├── uploads/           # Uploaded KYC document images (gitignored)
+│   ├── .env.example       # Example environment configuration
 │   ├── package.json
 │   └── server.js
 ├── frontend/
 │   ├── src/
-│   │   ├── pages/         # Customer pages (Login, OTP, CustomerInfo, ChangeDetails, Upload, FinalSubmit, Success) + Admin pages (AdminLogin, AdminDashboard)
+│   │   ├── pages/         # Customer pages (Login, OTP, Aadhaar, Address, PAN, Linkage, Upload, Review, FinalSubmit, Success) + Admin pages
 │   │   ├── components/    # Navbar, Stepper, OtpModal, Captcha
-│   │   ├── services/      # api.js (Axios wrapper with JWT interceptor)
-│   │   ├── css/theme.css  # KAIJS Bank mobile-first design system
-│   │   ├── App.jsx
+│   │   ├── services/      # api.js (Axios wrapper with JWT interceptors)
+│   │   ├── css/theme.css  # KAIJS Bank design tokens & styling
+│   │   ├── App.jsx        # Routing & protected routes
 │   │   └── main.jsx
 │   ├── index.html
 │   ├── package.json
@@ -32,35 +107,13 @@ kyc-portal/
 └── README.md
 ```
 
-## Customer Application Flow
-
-1. **Customer Login** - Enter Customer Number + Registered Mobile Number + T&C Consent Checkbox + Server Captcha.
-2. **OTP Verification** - 6-digit OTP sent to registered mobile, expires in 2 minutes.
-3. **Customer Information Entry** - Customer enters personal & contact details, then verifies PAN & Aadhaar via OTP (each locks with a green "✓ Verified" badge after verification).
-4. **Review / Change Details** - Review all entered details. Non-sensitive fields remain editable; PAN & Aadhaar remain locked.
-5. **Upload Documents** - Upload PAN card image, Aadhaar front image, and Aadhaar back image (JPG/PNG, max 5MB) with instant live preview.
-6. **Final Submission** - Confirm declaration checkbox -> Generate unique Request ID (e.g. `KYC-2026-XXXXXX`).
-
-## Admin Portal & Security Compliance
-
-1. **Admin Authentication** - Access `/admin/login`. Sign in using Admin Username + Password, then verify 6-digit OTP sent to the admin's mobile number.
-2. **KYC Application Management** - Access `/admin/dashboard` to view all customer submissions, filter by status (`SUBMITTED`, `IN_REVIEW`, `APPROVED`, `REJECTED`), and review decrypted profile data.
-3. **Document Image Viewer** - Admin can view rendered PAN Card, Aadhaar Front, and Aadhaar Back document images directly on the portal with full-screen zoom preview.
-4. **Security IP Audit Logging** - Every single admin action (viewing customer details, opening/downloading document images, logging in, updating status) automatically captures the client's exact IP address (`req.ip`) in `activity_logs`. The Admin Security Audit Log tab prominently displays the actor, action, description, timestamp, and IP address to ensure access compliance.
-
 ---
 
-## How to Test
+## How to Setup & Run
 
 ### 1. Database Setup & Seeding
 
-Import schema (optional, seed script auto-creates missing tables):
-
-```bash
-mysql -u root -p < backend/database/schema.sql
-```
-
-Run the multi-user seed script:
+Ensure MySQL is running on your system, then create and seed the database:
 
 ```bash
 cd backend
@@ -68,9 +121,9 @@ npm install
 node database/seed.js
 ```
 
-This creates **4 Test Customers** and **1 Admin Account**:
+This automatically sets up all required tables and seeds **4 Test Customers** and **1 Admin Account**:
 
-| Role | Identifier / Username | Registered Mobile / Password |
+| Role | Customer ID / Username | Mobile / Password |
 | :--- | :--- | :--- |
 | **Customer 1** | `CUST1001` | Mobile: `9999999999` |
 | **Customer 2** | `CUST1002` | Mobile: `8888888888` |
@@ -78,62 +131,30 @@ This creates **4 Test Customers** and **1 Admin Account**:
 | **Customer 4** | `CUST1004` | Mobile: `6666666666` |
 | **Admin** | Username: `admin` | Password: `adminpassword` \| Mobile: `9876543210` |
 
-### 2. Start Backend
+### 2. Start Backend Server
 
 ```bash
 cd backend
 npm run dev
 ```
+> Backend runs at: `http://localhost:5000`
 
-Backend runs on `http://localhost:5000`.
-
-### 3. Start Frontend
+### 3. Start Frontend App
 
 ```bash
 cd frontend
 npm run dev
 ```
+> Frontend runs at: `http://localhost:5173`
 
-Frontend runs on `http://localhost:5173`.
-
-- **Customer Flow**: Open `http://localhost:5173/login`
-- **Admin Portal**: Open `http://localhost:5173/admin/login`
-
----
-
-## Note on OTP Delivery in Development
-
-OTPs are generated and stored in the MySQL `otp` table with a 2-minute expiry. `sendOtp()` logs OTPs to the backend terminal console. When `OTP_DEBUG_MODE=true` in `backend/.env`, OTPs are also printed in the browser developer console (`F12`) for convenience.
+- **Customer KYC Portal**: `http://localhost:5173/login`
+- **Admin Auditor Portal**: `http://localhost:5173/admin/login`
 
 ---
 
-## API Endpoints Overview
+## Testing & Development Notes
 
-### Customer APIs
-| Method | Endpoint | Purpose |
-| :--- | :--- | :--- |
-| GET | `/api/captcha` | Fetch captcha image challenge |
-| POST | `/api/login` | Step 1 login (Cust No + Mobile + T&C) |
-| POST | `/api/verify-login-otp` | Step 2 OTP verification |
-| POST | `/api/resend-login-otp` | Resend login OTP |
-| POST | `/api/verify-pan` | Send PAN verification OTP |
-| POST | `/api/verify-pan/confirm` | Confirm PAN OTP & lock field |
-| POST | `/api/verify-aadhaar` | Send Aadhaar verification OTP |
-| POST | `/api/verify-aadhaar/confirm` | Confirm Aadhaar OTP & lock field |
-| POST | `/api/customer-details` | Save Step 3 details |
-| PUT | `/api/customer-details` | Update Step 4 details |
-| GET | `/api/customer-details` | Fetch decrypted customer details |
-| POST | `/api/upload-documents` | Step 5 upload PAN, Aadhaar front & back |
-| POST | `/api/submit-kyc` | Step 6 submit KYC request |
-| GET | `/api/activity-logs` | Fetch customer's own activity log |
+- **OTP in Development**: OTP codes are printed directly in the backend console terminal (and in the browser developer console `F12` when `OTP_DEBUG_MODE=true` in `backend/.env`).
+- **Data Privacy & Security**: All personal data (Aadhaar, PAN, Address, Contact Info, Income) is encrypted using AES-256 before storage in MySQL.
+- **Git Protection**: `.env` and all files inside `backend/uploads/` are strictly ignored by `.gitignore` to prevent any personal documents or credentials from being committed.
 
-### Admin APIs
-| Method | Endpoint | Purpose |
-| :--- | :--- | :--- |
-| POST | `/api/admin/login` | Admin login (Username + Password) |
-| POST | `/api/admin/verify-otp` | Admin OTP verification |
-| POST | `/api/admin/resend-otp` | Resend admin OTP |
-| GET | `/api/admin/kyc-requests` | List all customer KYC applications (Logs IP) |
-| GET | `/api/admin/documents/:filename` | View document image file (Logs IP) |
-| PUT | `/api/admin/kyc-requests/:id/status` | Update KYC request status (Logs IP) |
-| GET | `/api/admin/activity-logs` | Fetch security audit trail with IP addresses |
