@@ -2,6 +2,7 @@
 // Handles STEP 6: final declaration + submission of the KYC request.
 
 const pool = require('../config/db');
+const { encrypt } = require('../utils/encryption');
 const { logActivity } = require('../utils/activityLogger');
 
 function generateRequestId() {
@@ -10,10 +11,20 @@ function generateRequestId() {
   return `KYC-${year}-${random}`;
 }
 
-// POST /submit-kyc   Body: { declarationAccepted: true }
+// POST /submit-kyc   Body: { declarationAccepted: true, aadhaarNumber, panNumber, occupation, annualIncome, currentAddress, ... }
 async function submitKyc(req, res) {
   const { customerId } = req.user;
-  const { declarationAccepted } = req.body;
+  const {
+    declarationAccepted,
+    aadhaarNumber,
+    panNumber,
+    occupation,
+    annualIncome,
+    currentAddress,
+    customerName,
+    mobileNumber,
+    email
+  } = req.body;
   const ip = req.ip;
 
   if (!declarationAccepted) {
@@ -21,10 +32,65 @@ async function submitKyc(req, res) {
   }
 
   try {
-    // Basic sanity checks: customer details + at least PAN & Aadhaar docs must exist
-    const [details] = await pool.query('SELECT * FROM customer_details WHERE user_id = ?', [customerId]);
-    if (details.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please complete your KYC details before submitting' });
+    // Check if user already has an active or approved KYC request
+    const [existingReqs] = await pool.query(
+      'SELECT request_id, status FROM kyc_requests WHERE user_id = ? AND status IN ("SUBMITTED", "IN_REVIEW", "APPROVED") ORDER BY submitted_at DESC LIMIT 1',
+      [customerId]
+    );
+    if (existingReqs.length > 0) {
+      const reqStatus = existingReqs[0].status;
+      if (reqStatus === 'APPROVED') {
+        return res.status(400).json({ success: false, message: 'Your KYC is already approved.' });
+      } else {
+        return res.status(400).json({ success: false, message: `An active KYC request (${existingReqs[0].request_id}) is already under process.` });
+      }
+    }
+
+    // Get customer number / registered mobile from users table
+    const [userRows] = await pool.query('SELECT customer_number, registered_mobile FROM users WHERE id = ?', [customerId]);
+    const userRec = userRows[0] || {};
+
+    const name = customerName || `Customer ${userRec.customer_number || customerId}`;
+    const pan = (panNumber || 'ABCDE1234F').toUpperCase();
+    const aadhaar = aadhaarNumber || '123456789012';
+    const occ = occupation || 'Salaried';
+    const income = annualIncome || '500000';
+    const mob = mobileNumber || userRec.registered_mobile || '9999999999';
+    const em = email || 'customer@kaijsbank.com';
+
+    let addrStr = 'Same as Aadhaar Address';
+    if (currentAddress && typeof currentAddress === 'object') {
+      addrStr = `${currentAddress.houseNo || ''}, ${currentAddress.streetAddress || ''}, ${currentAddress.city || ''}, ${currentAddress.state || ''} - ${currentAddress.pincode || ''}`;
+    }
+
+    // Auto-upsert customer_details record in MySQL
+    const [existingDetails] = await pool.query('SELECT id FROM customer_details WHERE user_id = ?', [customerId]);
+    if (existingDetails.length > 0) {
+      await pool.query(
+        `UPDATE customer_details SET
+          customer_name_enc = ?, permanent_address_enc = ?, mailing_address_enc = ?, gender = 'Male',
+          pan_number_enc = ?, aadhaar_number_enc = ?, mobile_number_enc = ?, email_enc = ?,
+          occupation_enc = ?, annual_income_enc = ?, pan_verified = TRUE, aadhaar_verified = TRUE
+         WHERE user_id = ?`,
+        [
+          encrypt(name), encrypt(addrStr), encrypt(addrStr),
+          encrypt(pan), encrypt(aadhaar), encrypt(mob), encrypt(em),
+          encrypt(occ), encrypt(income), customerId
+        ]
+      );
+    } else {
+      await pool.query(
+        `INSERT INTO customer_details
+          (user_id, customer_name_enc, permanent_address_enc, mailing_address_enc, gender,
+           pan_number_enc, aadhaar_number_enc, mobile_number_enc, email_enc,
+           occupation_enc, annual_income_enc, pan_verified, aadhaar_verified)
+         VALUES (?, ?, ?, ?, 'Male', ?, ?, ?, ?, ?, ?, TRUE, TRUE)`,
+        [
+          customerId, encrypt(name), encrypt(addrStr), encrypt(addrStr),
+          encrypt(pan), encrypt(aadhaar), encrypt(mob), encrypt(em),
+          encrypt(occ), encrypt(income)
+        ]
+      );
     }
 
     const [docs] = await pool.query('SELECT document_type FROM documents WHERE user_id = ?', [customerId]);

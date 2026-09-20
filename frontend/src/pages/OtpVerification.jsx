@@ -18,7 +18,7 @@ export default function OtpVerification() {
     try {
       const res = await verifyLoginOtp(otp);
       sessionStorage.setItem('kyc_token', res.data.token); // upgrade to full-access token
-      navigate('/customer-info');
+      navigate('/verify-aadhaar');
     } catch (err) {
       setError(err.response?.data?.message || 'OTP verification failed');
     }

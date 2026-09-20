@@ -21,7 +21,17 @@ export default function FinalSubmit() {
     setSubmitting(true);
     setError('');
     try {
-      const res = await submitKyc(true);
+      const payload = {
+        declarationAccepted: true,
+        aadhaarNumber: sessionStorage.getItem('verified_aadhaar_number'),
+        panNumber: sessionStorage.getItem('verified_pan_number'),
+        occupation: sessionStorage.getItem('kyc_occupation'),
+        annualIncome: sessionStorage.getItem('kyc_annual_income'),
+        addressSame: sessionStorage.getItem('kyc_address_same') === 'true',
+        currentAddress: sessionStorage.getItem('kyc_current_address') ? JSON.parse(sessionStorage.getItem('kyc_current_address')) : null
+      };
+
+      const res = await submitKyc(payload);
       sessionStorage.setItem('kyc_request_id', res.data.requestId);
       navigate('/success');
     } catch (err) {
@@ -35,7 +45,7 @@ export default function FinalSubmit() {
     <>
       <Navbar />
       <div className="page-container">
-        <Stepper currentStep={5} />
+        <Stepper currentStep={7} />
         <div className="card">
           <h1 className="title-lg">Final Submit</h1>
           <p className="subtitle">Please review and confirm before submitting your KYC request.</p>
@@ -52,11 +62,23 @@ export default function FinalSubmit() {
             </span>
           </div>
 
-          {error && <p className="error-text">{error}</p>}
-
-          <button className="btn btn-primary" disabled={!accepted || submitting} onClick={handleSubmit} style={{ marginTop: 20 }}>
-            {submitting ? 'Submitting...' : 'Submit'}
-          </button>
+          <div className="btn-row" style={{ marginTop: 24 }}>
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => navigate('/review-confirm')}
+            >
+              Back
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={!accepted || submitting}
+              onClick={handleSubmit}
+            >
+              {submitting ? 'Submitting...' : 'Submit KYC'}
+            </button>
+          </div>
         </div>
       </div>
     </>

@@ -8,6 +8,8 @@ const {
   resendAdminOtp,
   getKycRequests,
   viewDocumentFile,
+  downloadDocumentFile,
+  logAdminAction,
   updateKycStatus,
   getAuditLogs
 } = require('../controllers/adminController');
@@ -21,7 +23,10 @@ router.post('/resend-otp', authMiddleware, resendAdminOtp);
 // Protected Admin Portal routes
 router.get('/kyc-requests', adminAuthMiddleware, getKycRequests);
 router.get('/documents/:filename', adminAuthMiddleware, viewDocumentFile);
+router.get('/documents/:filename/download', adminAuthMiddleware, downloadDocumentFile);
+router.post('/log-action', adminAuthMiddleware, logAdminAction);
 router.put('/kyc-requests/:id/status', adminAuthMiddleware, updateKycStatus);
 router.get('/activity-logs', adminAuthMiddleware, getAuditLogs);
 
 module.exports = router;
+

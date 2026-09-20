@@ -1,9 +1,12 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import Login from './pages/Login';
 import OtpVerification from './pages/OtpVerification';
-import CustomerInfo from './pages/CustomerInfo';
-import ChangeDetails from './pages/ChangeDetails';
+import AadhaarVerification from './pages/AadhaarVerification';
+import AddressVerification from './pages/AddressVerification';
+import PanVerification from './pages/PanVerification';
+import AadhaarPanLinkage from './pages/AadhaarPanLinkage';
 import UploadDocuments from './pages/UploadDocuments';
+import ReviewConfirm from './pages/ReviewConfirm';
 import FinalSubmit from './pages/FinalSubmit';
 import SuccessPage from './pages/SuccessPage';
 import AdminLogin from './pages/AdminLogin';
@@ -28,9 +31,12 @@ export default function App() {
         {/* Customer Routes */}
         <Route path="/login" element={<Login />} />
         <Route path="/verify-otp" element={<ProtectedRoute><OtpVerification /></ProtectedRoute>} />
-        <Route path="/customer-info" element={<ProtectedRoute><CustomerInfo /></ProtectedRoute>} />
-        <Route path="/change-details" element={<ProtectedRoute><ChangeDetails /></ProtectedRoute>} />
+        <Route path="/verify-aadhaar" element={<ProtectedRoute><AadhaarVerification /></ProtectedRoute>} />
+        <Route path="/address-verification" element={<ProtectedRoute><AddressVerification /></ProtectedRoute>} />
+        <Route path="/verify-pan" element={<ProtectedRoute><PanVerification /></ProtectedRoute>} />
+        <Route path="/aadhaar-pan-link" element={<ProtectedRoute><AadhaarPanLinkage /></ProtectedRoute>} />
         <Route path="/upload-documents" element={<ProtectedRoute><UploadDocuments /></ProtectedRoute>} />
+        <Route path="/review-confirm" element={<ProtectedRoute><ReviewConfirm /></ProtectedRoute>} />
         <Route path="/final-submit" element={<ProtectedRoute><FinalSubmit /></ProtectedRoute>} />
         <Route path="/success" element={<ProtectedRoute><SuccessPage /></ProtectedRoute>} />
 

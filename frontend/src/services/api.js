@@ -45,7 +45,7 @@ export const uploadDocuments = (formData) =>
   api.post('/upload-documents', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
 
 // ---------- Final submit (Step 6) ----------
-export const submitKyc = (declarationAccepted) => api.post('/submit-kyc', { declarationAccepted });
+export const submitKyc = (payload) => api.post('/submit-kyc', typeof payload === 'object' ? payload : { declarationAccepted: payload });
 
 // ---------- Activity logs ----------
 export const getActivityLogs = () => api.get('/activity-logs');
@@ -57,10 +57,17 @@ export const resendAdminOtp = () => api.post('/admin/resend-otp');
 export const getAdminKycRequests = () => api.get('/admin/kyc-requests');
 export const updateAdminKycStatus = (id, status) => api.put(`/admin/kyc-requests/${id}/status`, { status });
 export const getAdminAuditLogs = () => api.get('/admin/activity-logs');
+export const logAdminAction = (action, description, customerId) =>
+  api.post('/admin/log-action', { action, description, customerId });
 export const getAdminDocumentUrl = (filename) => {
   const token = sessionStorage.getItem('admin_token') || '';
   return `/api/admin/documents/${filename}?token=${token}`;
 };
+export const getAdminDocumentDownloadUrl = (filename) => {
+  const token = sessionStorage.getItem('admin_token') || '';
+  return `/api/admin/documents/${filename}/download?token=${token}`;
+};
 
 export default api;
+
 

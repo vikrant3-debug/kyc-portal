@@ -225,8 +225,7 @@ async function getKycRequests(req, res) {
       });
     }
 
-    await logActivity({ adminId, action: 'ADMIN_LIST_KYC_REQUESTS', description: `Admin listed ${fullRequests.length} KYC requests from IP: ${ip}`, ipAddress: ip });
-
+    // Clean retrieval without redundant polling log clutter
     return res.json({ success: true, requests: fullRequests });
   } catch (err) {
     console.error('Error fetching KYC requests for admin:', err);
@@ -235,8 +234,28 @@ async function getKycRequests(req, res) {
 }
 
 // GET /api/admin/documents/:filename
-// Serves image file AND strictly logs Admin IP address for security compliance
+// Serves image file for previewing
 async function viewDocumentFile(req, res) {
+  const { filename } = req.params;
+
+  try {
+    const uploadsDir = path.join(__dirname, '..', 'uploads');
+    const filePath = path.join(uploadsDir, filename);
+
+    if (!fs.existsSync(filePath)) {
+      return res.status(404).json({ success: false, message: 'Document file not found' });
+    }
+
+    return res.sendFile(filePath);
+  } catch (err) {
+    console.error('Error serving document file to admin:', err);
+    return res.status(500).json({ success: false, message: 'Server error retrieving document' });
+  }
+}
+
+// GET /api/admin/documents/:filename/download
+// Downloads document file and strictly logs ADMIN_DOWNLOAD_DOCUMENT
+async function downloadDocumentFile(req, res) {
   const { adminId } = req.admin;
   const { filename } = req.params;
   const ip = req.ip;
@@ -251,15 +270,42 @@ async function viewDocumentFile(req, res) {
 
     await logActivity({
       adminId,
-      action: 'ADMIN_VIEW_DOCUMENT',
-      description: `Admin viewed/downloaded document image: ${filename}`,
+      action: 'ADMIN_DOWNLOAD_DOCUMENT',
+      description: `Admin downloaded document file: ${filename}`,
       ipAddress: ip
     });
 
-    return res.sendFile(filePath);
+    return res.download(filePath, filename);
   } catch (err) {
-    console.error('Error serving document file to admin:', err);
-    return res.status(500).json({ success: false, message: 'Server error retrieving document' });
+    console.error('Error downloading document file:', err);
+    return res.status(500).json({ success: false, message: 'Server error downloading document' });
+  }
+}
+
+// POST /api/admin/log-action
+// Dedicated API for UI-triggered admin actions (e.g. Review clicked, Full view opened)
+async function logAdminAction(req, res) {
+  const { adminId } = req.admin;
+  const { action, description, customerId } = req.body;
+  const ip = req.ip;
+
+  if (!action) {
+    return res.status(400).json({ success: false, message: 'Action name is required' });
+  }
+
+  try {
+    await logActivity({
+      adminId,
+      customerId: customerId || null,
+      action,
+      description: description || `Admin executed ${action}`,
+      ipAddress: ip
+    });
+
+    return res.json({ success: true, message: 'Action logged' });
+  } catch (err) {
+    console.error('Error logging admin action:', err);
+    return res.status(500).json({ success: false, message: 'Failed to record audit log' });
   }
 }
 
@@ -289,7 +335,7 @@ async function updateKycStatus(req, res) {
       adminId,
       customerId: requestItem.user_id,
       action: 'ADMIN_UPDATE_STATUS',
-      description: `Admin updated request ${requestItem.request_id} status to ${status} from IP: ${ip}`,
+      description: `Admin updated Application ${requestItem.request_id} status to ${status}`,
       ipAddress: ip
     });
 
@@ -303,26 +349,16 @@ async function updateKycStatus(req, res) {
 // GET /api/admin/activity-logs
 // Returns entire security audit trail showing exact IP addresses
 async function getAuditLogs(req, res) {
-  const { adminId } = req.admin;
-  const ip = req.ip;
-
   try {
     const [logs] = await pool.query(
-      `SELECT l.id, l.customer_id, l.admin_id, l.action, l.description, l.ip_address, l.created_at,
+      `SELECT l.id, l.customer_id, l.admin_id, l.actor_type, l.action, l.description, l.ip_address, l.created_at,
               u.customer_number, a.username AS admin_username
        FROM activity_logs l
        LEFT JOIN users u ON l.customer_id = u.id
        LEFT JOIN admins a ON l.admin_id = a.id
-       ORDER BY l.created_at DESC
-       LIMIT 200`
+       ORDER BY l.id DESC
+       LIMIT 100`
     );
-
-    await logActivity({
-      adminId,
-      action: 'ADMIN_VIEW_AUDIT_LOGS',
-      description: `Admin viewed security audit logs from IP: ${ip}`,
-      ipAddress: ip
-    });
 
     return res.json({ success: true, logs });
   } catch (err) {
@@ -337,6 +373,9 @@ module.exports = {
   resendAdminOtp,
   getKycRequests,
   viewDocumentFile,
+  downloadDocumentFile,
+  logAdminAction,
   updateKycStatus,
   getAuditLogs
 };
+

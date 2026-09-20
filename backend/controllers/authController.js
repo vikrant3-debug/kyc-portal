@@ -44,6 +44,28 @@ async function login(req, res) {
 
     const user = rows[0];
 
+    // Check latest KYC request status for this user
+    const [kycRows] = await pool.query(
+      'SELECT request_id, status FROM kyc_requests WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 1',
+      [user.id]
+    );
+
+    if (kycRows.length > 0) {
+      const latestKyc = kycRows[0];
+      if (latestKyc.status === 'SUBMITTED' || latestKyc.status === 'IN_REVIEW') {
+        return res.status(403).json({
+          success: false,
+          message: `You already have an active KYC request (${latestKyc.request_id}) currently under verification. Please wait for the bank to process your request.`
+        });
+      }
+      if (latestKyc.status === 'APPROVED') {
+        return res.status(403).json({
+          success: false,
+          message: `Your KYC verification is already completed and approved (Request ID: ${latestKyc.request_id}). No further action is required.`
+        });
+      }
+    }
+
     // Generate + store login OTP
     const otpCode = generateOtp();
     const expiresAt = getOtpExpiry();
