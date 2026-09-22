@@ -6,9 +6,12 @@ const jwt = require('jsonwebtoken');
 const pool = require('../config/db');
 const { generateOtp, getOtpExpiry, sendOtp } = require('../utils/otp');
 const { logActivity } = require('../utils/activityLogger');
+const { verifyCaptcha } = require('./captchaController');
 require('dotenv').config();
 
 // POST /login
+// Any customer number + 10-digit mobile can log in. There is no upstream bank
+// customer lookup, so the submitted pair is captured locally at login.
 // Body: { customerNumber, mobileNumber, captchaToken, captchaInput, termsAccepted }
 async function login(req, res) {
   const { customerNumber, mobileNumber, captchaInput, captchaToken, termsAccepted } = req.body;
@@ -22,48 +25,51 @@ async function login(req, res) {
     return res.status(400).json({ success: false, message: 'You must accept the Terms and Conditions to proceed' });
   }
 
-  // Captcha check
-  try {
-    const decodedCaptcha = jwt.verify(captchaToken, process.env.JWT_SECRET);
-    if (decodedCaptcha.answer.toLowerCase() !== String(captchaInput).toLowerCase()) {
-      return res.status(400).json({ success: false, message: 'Incorrect captcha' });
-    }
-  } catch (e) {
-    return res.status(400).json({ success: false, message: 'Captcha expired, please try again' });
+  // Basic input hygiene (this does NOT restrict who can log in - any customer number
+  // and mobile number in a valid format is accepted).
+  const custNo = String(customerNumber).trim().toUpperCase();
+  const mobile = String(mobileNumber).trim();
+
+  if (!/^[A-Z0-9_-]{3,50}$/.test(custNo)) {
+    return res.status(400).json({ success: false, message: 'Customer number must be 3-50 characters (letters, numbers, - or _ only)' });
+  }
+  if (!/^\d{10}$/.test(mobile)) {
+    return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
+  }
+
+  if (!verifyCaptcha(captchaToken, captchaInput)) {
+    return res.status(400).json({ success: false, message: 'Incorrect or expired captcha' });
   }
 
   try {
-    const [rows] = await pool.query(
-      'SELECT * FROM users WHERE customer_number = ? AND registered_mobile = ? AND is_active = TRUE',
-      [customerNumber, mobileNumber]
-    );
+    // Find the customer, or register them automatically if this is their first visit.
+    // There is no bank API to validate a customer number or a "registered" mobile,
+    // so a later login for the same customer number updates the stored mobile too.
+    let [rows] = await pool.query('SELECT * FROM users WHERE customer_number = ?', [custNo]);
 
     if (rows.length === 0) {
-      return res.status(401).json({ success: false, message: 'Invalid customer number or registered mobile number' });
+      try {
+        const [result] = await pool.query(
+          'INSERT INTO users (customer_number, registered_mobile) VALUES (?, ?)',
+          [custNo, mobile]
+        );
+        rows = [{ id: result.insertId, customer_number: custNo, registered_mobile: mobile, is_active: 1 }];
+        await logActivity({ customerId: result.insertId, action: 'CUSTOMER_REGISTERED', description: 'New customer record created at first login', ipAddress: ip });
+      } catch (insertErr) {
+        // Two requests for the same new customer number at the same time: the second
+        // insert hits the UNIQUE constraint, so just read the row the first one created.
+        if (insertErr.code !== 'ER_DUP_ENTRY') throw insertErr;
+        [rows] = await pool.query('SELECT * FROM users WHERE customer_number = ?', [custNo]);
+      }
     }
 
     const user = rows[0];
 
-    // Check latest KYC request status for this user
-    const [kycRows] = await pool.query(
-      'SELECT request_id, status FROM kyc_requests WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 1',
-      [user.id]
-    );
-
-    if (kycRows.length > 0) {
-      const latestKyc = kycRows[0];
-      if (latestKyc.status === 'SUBMITTED' || latestKyc.status === 'IN_REVIEW') {
-        return res.status(403).json({
-          success: false,
-          message: `You already have an active KYC request (${latestKyc.request_id}) currently under verification. Please wait for the bank to process your request.`
-        });
-      }
-      if (latestKyc.status === 'APPROVED') {
-        return res.status(403).json({
-          success: false,
-          message: `Your KYC verification is already completed and approved (Request ID: ${latestKyc.request_id}). No further action is required.`
-        });
-      }
+    // Do not require a pre-existing mobile match: the portal has no customer-data API
+    // against which to validate it. Keep the latest submitted number for OTP delivery.
+    if (user.registered_mobile !== mobile) {
+      await pool.query('UPDATE users SET registered_mobile = ?, is_active = TRUE WHERE id = ?', [mobile, user.id]);
+      user.registered_mobile = mobile;
     }
 
     // Generate + store login OTP
@@ -87,7 +93,7 @@ async function login(req, res) {
 
     return res.json({
       success: true,
-      message: 'OTP sent to your registered mobile number',
+      message: 'OTP sent to the mobile number entered',
       preAuthToken,
       maskedMobile: user.registered_mobile.replace(/(\d{2})\d{6}(\d{2})/, '$1XXXXXX$2'),
       ...(process.env.OTP_DEBUG_MODE === 'true' ? { debugOtp: otpCode } : {})

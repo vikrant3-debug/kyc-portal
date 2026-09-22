@@ -34,7 +34,11 @@ export const resendLoginOtp = () => api.post('/resend-login-otp');
 export const requestPanVerification = (panNumber) => api.post('/verify-pan', { panNumber });
 export const confirmPanVerification = (panNumber, otp) => api.post('/verify-pan/confirm', { panNumber, otp });
 export const requestAadhaarVerification = (aadhaarNumber) => api.post('/verify-aadhaar', { aadhaarNumber });
-export const confirmAadhaarVerification = (aadhaarNumber, otp) => api.post('/verify-aadhaar/confirm', { aadhaarNumber, otp });
+export const confirmAadhaarVerification = (aadhaarNumber, otp) =>
+  api.post('/verify-aadhaar/confirm', { aadhaarNumber, otp });
+export const getVerifiedAadhaarProfile = () => api.get('/aadhaar-profile');
+export const confirmAadhaarPanLinkage = () => api.post('/confirm-aadhaar-pan-linkage', { linked: true });
+export const getAadhaarPanLinkage = () => api.get('/aadhaar-pan-linkage');
 
 export const saveCustomerDetails = (payload) => api.post('/customer-details', payload);
 export const updateCustomerDetails = (payload) => api.put('/customer-details', payload);
@@ -59,15 +63,11 @@ export const updateAdminKycStatus = (id, status) => api.put(`/admin/kyc-requests
 export const getAdminAuditLogs = () => api.get('/admin/activity-logs');
 export const logAdminAction = (action, description, customerId) =>
   api.post('/admin/log-action', { action, description, customerId });
-export const getAdminDocumentUrl = (filename) => {
-  const token = sessionStorage.getItem('admin_token') || '';
-  return `/api/admin/documents/${filename}?token=${token}`;
-};
-export const getAdminDocumentDownloadUrl = (filename) => {
-  const token = sessionStorage.getItem('admin_token') || '';
-  return `/api/admin/documents/${filename}/download?token=${token}`;
-};
+// Fetch document bytes through Axios so the JWT stays in the Authorization
+// header instead of being exposed in a URL, browser history, or referrer.
+export const getAdminDocument = (filename) =>
+  api.get(`/admin/documents/${encodeURIComponent(filename)}`, { responseType: 'blob' });
+export const downloadAdminDocument = (filename) =>
+  api.get(`/admin/documents/${encodeURIComponent(filename)}/download`, { responseType: 'blob' });
 
 export default api;
-
-

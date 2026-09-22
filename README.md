@@ -6,14 +6,14 @@ A full-stack KYC (Know Your Customer) update portal and Admin Management Audit s
 
 ---
 
-## Complete KYC Workflow (7 Steps)
+## Complete KYC Workflow (6 Steps)
 
 ```
-Login & Captcha ➔ Login OTP ➔ [1] Aadhaar Verification ➔ [2] Address Verification ➔ [3] PAN Verification ➔ [4] Aadhaar–PAN Linkage ➔ [5] Upload Documents ➔ [6] Review & Confirm ➔ [7] Final Submit ➔ Success Page
+Login & Captcha ➔ Login OTP ➔ [1] Aadhaar Verification ➔ [2] Address Verification ➔ [3] PAN Verification ➔ [4] Aadhaar–PAN Linkage ➔ [5] Upload Documents ➔ [6] Review & Confirm ➔ Success Page
 ```
 
 ### 1. Customer Authentication
-- **Step 1: Login** &mdash; Enter Customer Number (`CUST1001`, `CUST1002`, `CUST1003`, `CUST1004`) + 10-digit Registered Mobile Number + Terms & Conditions consent checkbox + dynamic server captcha challenge.
+- **Step 1: Login** &mdash; Enter any customer number and 10-digit mobile number + Terms & Conditions consent checkbox + dynamic server captcha challenge. The portal creates the customer record on first login because no customer-information API is connected.
 - **Step 2: Login OTP Verification** &mdash; Enter 6-digit OTP sent to the registered mobile number (2-minute countdown timer + resend OTP support).
 
 ### 2. KYC Submission Steps
@@ -24,7 +24,7 @@ Login & Captcha ➔ Login OTP ➔ [1] Aadhaar Verification ➔ [2] Address Verif
 2. **Address Verification** (`/address-verification`)
    - Question: *"Is your current address the same as your Aadhaar address?"*
    - If **Yes**: Saves selection and proceeds directly to PAN verification.
-   - If **No**: Dynamically opens current address form with dependent **State ➔ City** dropdowns (**Maharashtra** [32 cities] & **Karnataka** [8 cities]), House/Flat No, Street/Landmark, 6-digit PIN code, and District.
+   - If **No**: Dynamically opens the current address form with dependent **State ➔ District** dropdowns covering all Indian states and union territories, plus House/Flat No, Street/Landmark, and a 6-digit PIN code.
 3. **PAN Verification** (`/verify-pan`)
    - Enter 10-character alphanumeric PAN Card number (auto-uppercase).
    - Click **Send OTP** and verify the 6-digit PAN authentication OTP in modal.
@@ -40,16 +40,15 @@ Login & Captcha ➔ Login OTP ➔ [1] Aadhaar Verification ➔ [2] Address Verif
      - Aadhaar Front copy
      - Aadhaar Back copy
    - Real-time client-side image preview for each uploaded document.
-6. **Review & Confirm** (`/review-confirm`)
+6. **Review & Confirm (Final Step)** (`/review-confirm`)
    - Comprehensive summary displaying all entered information prior to submission:
+     - **Personal Details**: Full name, DOB, gender fetched from Aadhaar verification.
+     - **Employment / KYC Details**: Displays entered Occupation and Annual Income.
      - **Address Details**: Shows confirmation of Aadhaar address or full itemized current address.
-     - **Personal / KYC Details**: Displays entered Occupation and Annual Income.
-     - **Uploaded Documents**: Displays document thumbnails with filename and file size.
-   - **Interactive Zoom Viewer**: Tap/click on any document thumbnail to open a full-screen image preview.
-7. **Final Submit** (`/final-submit`)
-   - Review confirmation declaration checkbox.
-   - Click **Submit KYC** &mdash; Automatically upserts profile in MySQL `customer_details` with AES-256 encryption, generates a unique Request ID (e.g. `KYC-2026-XXXXXX`), and logs security activity.
-8. **Success Page** (`/success`)
+     - **Uploaded Documents**: Displays document thumbnails with filename and file size with full-screen zoom preview.
+   - **Declaration Checkbox**: *"I confirm that all information provided is correct."*
+   - **Submit KYC**: Submits payload to backend, automatically upserts profile in MySQL `customer_details` with AES-256 encryption, generates a unique Request ID (e.g. `KYC-2026-XXXXXX`), and redirects to Success Page.
+7. **Success Page** (`/success`)
    - Clean, centered banking card displaying success badge and the generated **Request Reference ID**.
 
 ---
@@ -121,14 +120,11 @@ npm install
 node database/seed.js
 ```
 
-This automatically sets up all required tables and seeds **4 Test Customers** and **1 Admin Account**:
+This automatically applies the database compatibility setup and creates the **admin account**. Customer records are created automatically on their first login:
 
-| Role | Customer ID / Username | Mobile / Password |
-| :--- | :--- | :--- |
-| **Customer 1** | `CUST1001` | Mobile: `9999999999` |
-| **Customer 2** | `CUST1002` | Mobile: `8888888888` |
-| **Customer 3** | `CUST1003` | Mobile: `7777777777` |
-| **Customer 4** | `CUST1004` | Mobile: `6666666666` |
+| Role | Login |
+| :--- | :--- |
+| **Customer** | Any customer ID + any 10-digit mobile number |
 | **Admin** | Username: `admin` | Password: `adminpassword` \| Mobile: `9876543210` |
 
 ### 2. Start Backend Server
@@ -157,4 +153,3 @@ npm run dev
 - **OTP in Development**: OTP codes are printed directly in the backend console terminal (and in the browser developer console `F12` when `OTP_DEBUG_MODE=true` in `backend/.env`).
 - **Data Privacy & Security**: All personal data (Aadhaar, PAN, Address, Contact Info, Income) is encrypted using AES-256 before storage in MySQL.
 - **Git Protection**: `.env` and all files inside `backend/uploads/` are strictly ignored by `.gitignore` to prevent any personal documents or credentials from being committed.
-

@@ -8,26 +8,33 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Stepper from '../components/Stepper';
+import { getAadhaarPanLinkage } from '../services/api';
 
 export default function AadhaarPanLinkage() {
   const navigate = useNavigate();
-  const [isLinked, setIsLinked] = useState(null); // 'yes' | 'no' | null
+  const [isLinked, setIsLinked] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const saved = sessionStorage.getItem('kyc_aadhaar_pan_linked');
-    if (saved === 'true') {
-      setIsLinked('yes');
-    } else if (saved === 'false') {
-      setIsLinked('no');
-    }
+    const loadLinkage = async () => {
+      try {
+        const response = await getAadhaarPanLinkage();
+        const linked = !!response.data.isLinked;
+        setIsLinked(linked ? 'yes' : 'no');
+        sessionStorage.setItem('kyc_aadhaar_pan_linked', String(linked));
+      } catch (err) {
+        setError(err.response?.data?.message || 'Could not load Aadhaar–PAN linkage status.');
+      } finally {
+        setLoading(false);
+      }
+    };
+    loadLinkage();
   }, []);
 
   const handleContinue = () => {
-    if (isLinked === 'yes') {
-      sessionStorage.setItem('kyc_aadhaar_pan_linked', 'true');
-      navigate('/upload-documents');
-    }
+    if (isLinked !== 'yes') return;
+    navigate('/upload-documents');
   };
 
   return (
@@ -37,60 +44,9 @@ export default function AadhaarPanLinkage() {
         <Stepper currentStep={4} />
         <div className="card" style={{ maxWidth: 540, margin: '0 auto' }}>
           <h1 className="title-lg">Aadhaar–PAN Linkage Status</h1>
-          <p className="subtitle">Confirm the linkage status between your Aadhaar card and PAN card.</p>
+          <p className="subtitle">Status is retrieved directly from your verified PAN record.</p>
 
-          <div className="form-group" style={{ marginBottom: 24 }}>
-            <label className="form-label" style={{ fontSize: 15, fontWeight: 600 }}>
-              Is your Aadhaar linked with your PAN?
-            </label>
-            <div className="radio-group" style={{ display: 'flex', gap: 20, marginTop: 12 }}>
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '12px 24px',
-                  borderRadius: 8,
-                  border: isLinked === 'yes' ? '2px solid #2D5F9E' : '1px solid #D0D5DD',
-                  backgroundColor: isLinked === 'yes' ? '#F0F5FA' : '#FFF',
-                  cursor: 'pointer',
-                  fontWeight: 600
-                }}
-              >
-                <input
-                  type="radio"
-                  name="isLinked"
-                  value="yes"
-                  checked={isLinked === 'yes'}
-                  onChange={() => { setIsLinked('yes'); setError(''); }}
-                />
-                Yes
-              </label>
-
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '12px 24px',
-                  borderRadius: 8,
-                  border: isLinked === 'no' ? '2px solid #D92D20' : '1px solid #D0D5DD',
-                  backgroundColor: isLinked === 'no' ? '#FEF3F2' : '#FFF',
-                  cursor: 'pointer',
-                  fontWeight: 600
-                }}
-              >
-                <input
-                  type="radio"
-                  name="isLinked"
-                  value="no"
-                  checked={isLinked === 'no'}
-                  onChange={() => { setIsLinked('no'); setError(''); }}
-                />
-                No
-              </label>
-            </div>
-          </div>
+          {loading && <p className="subtitle">Checking Aadhaar–PAN linkage status...</p>}
 
           {isLinked === 'no' && (
             <div
@@ -106,10 +62,10 @@ export default function AadhaarPanLinkage() {
                 <span style={{ fontSize: 20, lineHeight: 1, color: '#D92D20' }}>⚠️</span>
                 <div>
                   <p style={{ margin: 0, color: '#B42318', fontWeight: 600, fontSize: 14, lineHeight: 1.5 }}>
-                    Your Aadhaar is not linked with your PAN. Please complete the Aadhaar–PAN linking process before proceeding with KYC.
+                    Your Aadhaar is not linked with your PAN. Please visit your bank or the official linking service to complete the Aadhaar–PAN linking process before proceeding with KYC.
                   </p>
                   <p style={{ margin: '8px 0 0 0', color: '#B42318', fontSize: 13, lineHeight: 1.5 }}>
-                    Please link your Aadhaar with your PAN and restart the KYC process to continue.
+                    Once linked, start the KYC process again and verify your PAN.
                   </p>
                 </div>
               </div>
@@ -127,7 +83,7 @@ export default function AadhaarPanLinkage() {
               }}
             >
               <p style={{ margin: 0, color: '#2E7D32', fontWeight: 600, fontSize: 14 }}>
-                ✓ Aadhaar–PAN linkage confirmed. You may now proceed to document upload.
+                ✓ Aadhaar–PAN linkage is confirmed by the PAN provider. You may now proceed to document upload.
               </p>
             </div>
           )}
@@ -145,11 +101,11 @@ export default function AadhaarPanLinkage() {
             <button
               type="button"
               className="btn btn-primary"
-              disabled={isLinked !== 'yes'}
+              disabled={isLinked !== 'yes' || loading}
               onClick={handleContinue}
               style={{
-                opacity: isLinked !== 'yes' ? 0.5 : 1,
-                cursor: isLinked !== 'yes' ? 'not-allowed' : 'pointer'
+                opacity: isLinked !== 'yes' || loading ? 0.5 : 1,
+                cursor: isLinked !== 'yes' || loading ? 'not-allowed' : 'pointer'
               }}
             >
               Continue to Document Upload

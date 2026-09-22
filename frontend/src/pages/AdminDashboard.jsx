@@ -9,8 +9,8 @@ import {
   getAdminKycRequests,
   updateAdminKycStatus,
   getAdminAuditLogs,
-  getAdminDocumentUrl,
-  getAdminDocumentDownloadUrl,
+  getAdminDocument,
+  downloadAdminDocument,
   logAdminAction
 } from '../services/api';
 
@@ -36,6 +36,35 @@ export default function AdminDashboard() {
   const [previewImageUrl, setPreviewImageUrl] = useState(null);
   const [previewDoc, setPreviewDoc] = useState(null);
   const [previewTitle, setPreviewTitle] = useState('');
+  const [documentUrls, setDocumentUrls] = useState({});
+
+  useEffect(() => {
+    let cancelled = false;
+    const urls = [];
+    setDocumentUrls({});
+    const loadDocumentPreviews = async () => {
+      if (!selectedRequest?.documents?.length) return;
+      const results = await Promise.allSettled(
+        selectedRequest.documents.map(async (doc) => {
+          const response = await getAdminDocument(doc.file_path);
+          const url = URL.createObjectURL(response.data);
+          urls.push(url);
+          return [doc.id, url];
+        })
+      );
+      const entries = results
+        .filter((r) => r.status === 'fulfilled' && r.value)
+        .map((r) => r.value);
+      if (!cancelled) setDocumentUrls(Object.fromEntries(entries));
+    };
+    loadDocumentPreviews().catch((err) => {
+      console.error('Error loading previews:', err);
+    });
+    return () => {
+      cancelled = true;
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [selectedRequest?.id]);
 
   const loadRequests = async () => {
     setLoading(true);
@@ -111,30 +140,26 @@ export default function AdminDashboard() {
     }
   };
 
-  const handleOpenDoc = (doc, title) => {
-    const docUrl = getAdminDocumentUrl(doc.file_path);
+  const handleOpenDoc = async (doc, title) => {
+    let docUrl = documentUrls[doc.id];
+    if (!docUrl) {
+      const response = await getAdminDocument(doc.file_path);
+      docUrl = URL.createObjectURL(response.data);
+    }
     setPreviewImageUrl(docUrl);
     setPreviewDoc(doc);
     setPreviewTitle(title);
 
-    // Explicitly record document full view in audit logs
-    logAdminAction(
-      'ADMIN_VIEW_DOCUMENT',
-      `Admin viewed full document image: ${title} (${doc.file_path}) for Request ${selectedRequest?.requestId || ''}`,
-      selectedRequest?.userId || null
-    ).catch(() => {});
   };
 
-  const handleDownloadDoc = (doc, title) => {
-    // Explicitly record document download in audit logs
-    logAdminAction(
-      'ADMIN_DOWNLOAD_DOCUMENT',
-      `Admin downloaded document file: ${title} (${doc.file_path}) for Request ${selectedRequest?.requestId || ''}`,
-      selectedRequest?.userId || null
-    ).catch(() => {});
-
-    const downloadUrl = getAdminDocumentDownloadUrl(doc.file_path);
-    window.open(downloadUrl, '_blank');
+  const handleDownloadDoc = async (doc) => {
+    const response = await downloadAdminDocument(doc.file_path);
+    const url = URL.createObjectURL(response.data);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = doc.file_path;
+    anchor.click();
+    URL.revokeObjectURL(url);
   };
 
   // Filter requests
@@ -494,7 +519,6 @@ export default function AdminDashboard() {
                   <div><strong>PAN Number:</strong> {selectedRequest.customerDetails.panNumber}</div>
                   <div><strong>Aadhaar Number:</strong> {selectedRequest.customerDetails.aadhaarNumber}</div>
                   <div><strong>Contact Mobile:</strong> {selectedRequest.customerDetails.mobileNumber}</div>
-                  <div><strong>Email:</strong> {selectedRequest.customerDetails.email}</div>
                   <div><strong>Occupation:</strong> {selectedRequest.customerDetails.occupation}</div>
                   <div><strong>Annual Income:</strong> ₹{selectedRequest.customerDetails.annualIncome}</div>
                   <div style={{ gridColumn: '1 / -1' }}><strong>Permanent Address:</strong> {selectedRequest.customerDetails.permanentAddress}</div>
@@ -514,16 +538,34 @@ export default function AdminDashboard() {
                     const typeLabel = doc.document_type.replace('_', ' ');
                     return (
                       <div key={doc.id} className="upload-box" style={{ padding: 12, margin: 0, background: '#F8FAFC' }}>
-                        <label className="form-label" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--primary-blue)' }}>
+                        <label className="form-label" style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--primary-blue)', marginBottom: 8 }}>
                           {typeLabel}
                         </label>
-                        <img
-                          src={getAdminDocumentUrl(doc.file_path)}
-                          alt={typeLabel}
-                          className="upload-preview"
-                          style={{ cursor: 'pointer', height: 120, objectFit: 'cover' }}
-                          onClick={() => handleOpenDoc(doc, typeLabel)}
-                        />
+                        {documentUrls[doc.id] ? (
+                          <img
+                            src={documentUrls[doc.id]}
+                            alt={typeLabel}
+                            className="upload-preview"
+                            style={{ cursor: 'pointer', height: 120, width: '100%', objectFit: 'contain', background: '#FFFFFF', borderRadius: 6, border: '1px solid #E2E8F0' }}
+                            onClick={() => handleOpenDoc(doc, typeLabel)}
+                          />
+                        ) : (
+                          <div
+                            style={{
+                              height: 120,
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: '#F1F5F9',
+                              borderRadius: 6,
+                              border: '1px dashed #CBD5E1',
+                              color: '#64748B',
+                              fontSize: 12
+                            }}
+                          >
+                            Loading image...
+                          </div>
+                        )}
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 10 }}>
                           <button
                             type="button"
@@ -609,4 +651,3 @@ export default function AdminDashboard() {
     </>
   );
 }
-

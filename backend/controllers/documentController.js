@@ -3,6 +3,8 @@
 
 const pool = require('../config/db');
 const { logActivity } = require('../utils/activityLogger');
+const fs = require('fs/promises');
+const path = require('path');
 
 // POST /upload-documents
 // multipart/form-data fields: panCard, aadhaarFront, aadhaarBack
@@ -29,7 +31,12 @@ async function uploadDocuments(req, res) {
       const documentType = typeMap[fieldName];
       if (!documentType) continue;
 
-      // Delete previous document of this type if existing to prevent duplicates
+      // Replace the previous record and remove its local file after the new
+      // record is safely stored, avoiding orphaned copies of identity documents.
+      const [previousDocs] = await pool.query(
+        'SELECT file_path FROM documents WHERE user_id = ? AND document_type = ?',
+        [customerId, documentType]
+      );
       await pool.query('DELETE FROM documents WHERE user_id = ? AND document_type = ?', [customerId, documentType]);
 
       await pool.query(
@@ -39,6 +46,12 @@ async function uploadDocuments(req, res) {
       );
 
       inserted.push({ documentType, fileName: file.filename });
+      await Promise.all(previousDocs.map(async ({ file_path }) => {
+        const previousPath = path.join(__dirname, '..', 'uploads', path.basename(file_path));
+        try { await fs.unlink(previousPath); } catch (unlinkErr) {
+          if (unlinkErr.code !== 'ENOENT') console.error('Could not remove replaced document:', unlinkErr.message);
+        }
+      }));
     }
 
     await logActivity({ customerId, action: 'DOCUMENT_UPLOADED', description: `Uploaded: ${inserted.map(i => i.documentType).join(', ')}`, ipAddress: ip });

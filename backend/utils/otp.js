@@ -10,9 +10,10 @@
 // provider (e.g. MSG91, Twilio) and set OTP_DEBUG_MODE=false in .env.
 
 require('dotenv').config();
+const crypto = require('crypto');
 
 function generateOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000)); // 6 digits
+  return String(crypto.randomInt(100000, 1000000)); // cryptographically secure 6 digits
 }
 
 function getOtpExpiry() {

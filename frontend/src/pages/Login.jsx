@@ -40,6 +40,11 @@ export default function Login() {
       return;
     }
 
+    if (mobileNumber.length !== 10) {
+      setError('Please enter a valid 10-digit mobile number');
+      return;
+    }
+
     if (!termsAccepted) {
       setError('You must accept the Terms and Conditions to receive an OTP');
       return;
@@ -78,19 +83,19 @@ export default function Login() {
                 type="text"
                 value={customerNumber}
                 onChange={(e) => setCustomerNumber(e.target.value)}
-                placeholder="e.g. CUST1001"
+                placeholder="Enter customer ID"
                 autoComplete="off"
               />
             </div>
 
             <div className="form-group">
-              <label className="form-label">Registered Mobile Number</label>
+              <label className="form-label">Mobile Number</label>
               <input
                 className="form-input"
                 type="tel"
                 value={mobileNumber}
                 onChange={(e) => setMobileNumber(e.target.value.replace(/\D/g, ''))}
-                placeholder="10-digit registered mobile"
+                placeholder="10-digit mobile number"
                 maxLength={10}
                 autoComplete="off"
               />
@@ -118,7 +123,7 @@ export default function Login() {
                 style={{ width: 18, height: 18, marginTop: 2, cursor: 'pointer' }}
               />
               <label htmlFor="terms" style={{ fontSize: 13, color: 'var(--text-dark)', cursor: 'pointer', lineHeight: '1.4' }}>
-                I accept the <strong>Terms &amp; Conditions</strong> and consent to receive a One-Time Password (OTP) on my registered mobile number for authentication.
+                I accept the <strong>Terms &amp; Conditions</strong> and consent to receive a One-Time Password (OTP) on the mobile number entered above for authentication.
               </label>
             </div>
 
@@ -133,4 +138,3 @@ export default function Login() {
     </>
   );
 }
-

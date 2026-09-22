@@ -4,6 +4,12 @@
 const pool = require('../config/db');
 const { encrypt } = require('../utils/encryption');
 const { logActivity } = require('../utils/activityLogger');
+const crypto = require('crypto');
+
+function verificationHash(value) {
+  return crypto.createHmac('sha256', process.env.AES_SECRET_KEY || 'kyc-portal')
+    .update(String(value).trim().toUpperCase()).digest('hex');
+}
 
 function generateRequestId() {
   const year = new Date().getFullYear();
@@ -31,7 +37,18 @@ async function submitKyc(req, res) {
     return res.status(400).json({ success: false, message: 'You must accept the declaration to submit' });
   }
 
+  if (!/^[A-Z]{5}\d{4}[A-Z]$/i.test(String(panNumber || '').trim()) || !/^\d{12}$/.test(String(aadhaarNumber || ''))) {
+    return res.status(400).json({ success: false, message: 'A verified PAN and 12-digit Aadhaar number are required' });
+  }
+
   try {
+    const [[aadhaarVerification], [panVerification]] = await Promise.all([
+      pool.query(`SELECT id FROM aadhaar_verifications WHERE user_id = ? AND aadhaar_hash = ? AND status = 'VERIFIED'`, [customerId, verificationHash(aadhaarNumber)]),
+      pool.query(`SELECT id FROM pan_verifications WHERE user_id = ? AND pan_hash = ? AND pan_status = 'VALID' AND aadhaar_seeding_status = 'YES'`, [customerId, verificationHash(panNumber)])
+    ]);
+    if (aadhaarVerification.length === 0 || panVerification.length === 0) {
+      return res.status(403).json({ success: false, message: 'Complete Aadhaar, PAN, and Aadhaar–PAN linkage verification before submitting' });
+    }
     // Check if user already has an active or approved KYC request
     const [existingReqs] = await pool.query(
       'SELECT request_id, status FROM kyc_requests WHERE user_id = ? AND status IN ("SUBMITTED", "IN_REVIEW", "APPROVED") ORDER BY submitted_at DESC LIMIT 1',
@@ -50,13 +67,45 @@ async function submitKyc(req, res) {
     const [userRows] = await pool.query('SELECT customer_number, registered_mobile FROM users WHERE id = ?', [customerId]);
     const userRec = userRows[0] || {};
 
-    const name = customerName || `Customer ${userRec.customer_number || customerId}`;
+    let verifiedName = customerName;
+    let genderVal = req.body.gender || 'Male';
+
+    if (!verifiedName || verifiedName.startsWith('Customer')) {
+      const [aadhaarRows] = await pool.query(
+        "SELECT profile_data_enc FROM aadhaar_verifications WHERE user_id = ? AND status = 'VERIFIED' ORDER BY id DESC LIMIT 1",
+        [customerId]
+      );
+      if (aadhaarRows.length > 0 && aadhaarRows[0].profile_data_enc) {
+        try {
+          const profile = JSON.parse(decrypt(aadhaarRows[0].profile_data_enc));
+          verifiedName = profile.full_name || profile.name || profile.care_of;
+          if (profile.gender) {
+            genderVal = profile.gender === 'M' ? 'Male' : profile.gender === 'F' ? 'Female' : profile.gender;
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (!verifiedName || verifiedName.startsWith('Customer')) {
+      const [panRows] = await pool.query(
+        "SELECT provider_data_enc FROM pan_verifications WHERE user_id = ? AND pan_status = 'VALID' ORDER BY id DESC LIMIT 1",
+        [customerId]
+      );
+      if (panRows.length > 0 && panRows[0].provider_data_enc) {
+        try {
+          const panData = JSON.parse(decrypt(panRows[0].provider_data_enc));
+          verifiedName = panData.name || panData.full_name;
+        } catch (e) {}
+      }
+    }
+
+    const name = verifiedName || `Customer ${userRec.customer_number || customerId}`;
     const pan = (panNumber || 'ABCDE1234F').toUpperCase();
     const aadhaar = aadhaarNumber || '123456789012';
     const occ = occupation || 'Salaried';
     const income = annualIncome || '500000';
     const mob = mobileNumber || userRec.registered_mobile || '9999999999';
-    const em = email || 'customer@kaijsbank.com';
+    const em = email || '';
 
     let addrStr = 'Same as Aadhaar Address';
     if (currentAddress && typeof currentAddress === 'object') {
@@ -68,12 +117,12 @@ async function submitKyc(req, res) {
     if (existingDetails.length > 0) {
       await pool.query(
         `UPDATE customer_details SET
-          customer_name_enc = ?, permanent_address_enc = ?, mailing_address_enc = ?, gender = 'Male',
+          customer_name_enc = ?, permanent_address_enc = ?, mailing_address_enc = ?, gender = ?,
           pan_number_enc = ?, aadhaar_number_enc = ?, mobile_number_enc = ?, email_enc = ?,
           occupation_enc = ?, annual_income_enc = ?, pan_verified = TRUE, aadhaar_verified = TRUE
          WHERE user_id = ?`,
         [
-          encrypt(name), encrypt(addrStr), encrypt(addrStr),
+          encrypt(name), encrypt(addrStr), encrypt(addrStr), genderVal,
           encrypt(pan), encrypt(aadhaar), encrypt(mob), encrypt(em),
           encrypt(occ), encrypt(income), customerId
         ]
@@ -84,9 +133,9 @@ async function submitKyc(req, res) {
           (user_id, customer_name_enc, permanent_address_enc, mailing_address_enc, gender,
            pan_number_enc, aadhaar_number_enc, mobile_number_enc, email_enc,
            occupation_enc, annual_income_enc, pan_verified, aadhaar_verified)
-         VALUES (?, ?, ?, ?, 'Male', ?, ?, ?, ?, ?, ?, TRUE, TRUE)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE, TRUE)`,
         [
-          customerId, encrypt(name), encrypt(addrStr), encrypt(addrStr),
+          customerId, encrypt(name), encrypt(addrStr), encrypt(addrStr), genderVal,
           encrypt(pan), encrypt(aadhaar), encrypt(mob), encrypt(em),
           encrypt(occ), encrypt(income)
         ]

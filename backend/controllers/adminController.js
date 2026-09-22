@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const pool = require('../config/db');
 const { generateOtp, getOtpExpiry, sendOtp } = require('../utils/otp');
-const { decrypt, maskValue } = require('../utils/encryption');
+const { encrypt, decrypt, maskValue } = require('../utils/encryption');
 const { logActivity } = require('../utils/activityLogger');
 require('dotenv').config();
 
@@ -177,26 +177,80 @@ async function getKycRequests(req, res) {
     // Fetch customer details and documents for each request
     const fullRequests = [];
     for (const reqItem of requests) {
+      // 1. Fetch verified full_name from Aadhaar verification records
+      let aadhaarFullName = null;
+      let aadhaarGender = 'Male';
+      const [aadhaarRows] = await pool.query(
+        "SELECT profile_data_enc FROM aadhaar_verifications WHERE user_id = ? AND status = 'VERIFIED' ORDER BY id DESC LIMIT 1",
+        [reqItem.user_id]
+      );
+      if (aadhaarRows.length > 0 && aadhaarRows[0].profile_data_enc) {
+        try {
+          const profile = JSON.parse(decrypt(aadhaarRows[0].profile_data_enc));
+          aadhaarFullName = profile.full_name || profile.name || profile.care_of || null;
+          if (profile.gender) {
+            aadhaarGender = profile.gender === 'M' ? 'Male' : profile.gender === 'F' ? 'Female' : profile.gender;
+          }
+        } catch (e) {}
+      }
+
+      // 2. Fetch verified PAN name as fallback
+      let panFullName = null;
+      const [panRows] = await pool.query(
+        "SELECT provider_data_enc FROM pan_verifications WHERE user_id = ? AND pan_status = 'VALID' ORDER BY id DESC LIMIT 1",
+        [reqItem.user_id]
+      );
+      if (panRows.length > 0 && panRows[0].provider_data_enc) {
+        try {
+          const panData = JSON.parse(decrypt(panRows[0].provider_data_enc));
+          panFullName = panData.name || panData.full_name || null;
+        } catch (e) {}
+      }
+
       const [detailsRows] = await pool.query('SELECT * FROM customer_details WHERE user_id = ?', [reqItem.user_id]);
       let customerDetails = null;
+
+      // Definitive full name: Aadhaar full_name takes top priority
+      let storedName = detailsRows.length > 0 ? decrypt(detailsRows[0].customer_name_enc) : null;
+      if (storedName && (storedName.startsWith('Customer ') || storedName.startsWith('Customer'))) {
+        storedName = null;
+      }
+
+      const definitiveFullName = aadhaarFullName || panFullName || storedName || `Customer ${reqItem.customer_number}`;
+
+      // Automatically sync the verified name back into customer_details in DB
+      if ((aadhaarFullName || panFullName) && detailsRows.length > 0) {
+        await pool.query('UPDATE customer_details SET customer_name_enc = ? WHERE user_id = ?', [encrypt(definitiveFullName), reqItem.user_id]);
+      }
+
       if (detailsRows.length > 0) {
         const row = detailsRows[0];
         const rawPan = decrypt(row.pan_number_enc);
         const rawAadhaar = decrypt(row.aadhaar_number_enc);
         const rawMobile = decrypt(row.mobile_number_enc);
-        const rawEmail = decrypt(row.email_enc);
 
         customerDetails = {
-          customerName: decrypt(row.customer_name_enc),
+          customerName: definitiveFullName,
           permanentAddress: decrypt(row.permanent_address_enc),
           mailingAddress: decrypt(row.mailing_address_enc),
-          gender: row.gender,
-          panNumber: maskValue(rawPan, 3, 2),          // e.g. ABCXXXXX4F
-          aadhaarNumber: maskValue(rawAadhaar, 2, 4),    // e.g. 12XXXXXXXX23
-          mobileNumber: maskValue(rawMobile, 2, 2),     // e.g. 99XXXXXX99
-          email: maskEmailStr(rawEmail),                 // e.g. p***t@gmail.com
+          gender: row.gender || aadhaarGender,
+          panNumber: maskValue(rawPan, 3, 2),
+          aadhaarNumber: maskValue(rawAadhaar, 2, 4),
+          mobileNumber: maskValue(rawMobile, 2, 2),
           occupation: decrypt(row.occupation_enc),
           annualIncome: decrypt(row.annual_income_enc)
+        };
+      } else {
+        customerDetails = {
+          customerName: definitiveFullName,
+          permanentAddress: 'As per Aadhaar Card',
+          mailingAddress: 'As per Aadhaar Card',
+          gender: aadhaarGender,
+          panNumber: 'N/A',
+          aadhaarNumber: 'N/A',
+          mobileNumber: maskValue(reqItem.registered_mobile, 2, 2),
+          occupation: 'N/A',
+          annualIncome: 'N/A'
         };
       }
 
@@ -236,9 +290,18 @@ async function getKycRequests(req, res) {
 // GET /api/admin/documents/:filename
 // Serves image file for previewing
 async function viewDocumentFile(req, res) {
+  const { adminId } = req.admin;
   const { filename } = req.params;
+  const ip = req.ip;
 
   try {
+    if (path.basename(filename) !== filename) {
+      return res.status(400).json({ success: false, message: 'Invalid document filename' });
+    }
+    const [records] = await pool.query('SELECT id, mime_type FROM documents WHERE file_path = ? LIMIT 1', [filename]);
+    if (records.length === 0) {
+      return res.status(404).json({ success: false, message: 'Document record not found' });
+    }
     const uploadsDir = path.join(__dirname, '..', 'uploads');
     const filePath = path.join(uploadsDir, filename);
 
@@ -246,6 +309,10 @@ async function viewDocumentFile(req, res) {
       return res.status(404).json({ success: false, message: 'Document file not found' });
     }
 
+    await logActivity({ adminId, action: 'ADMIN_VIEW_DOCUMENT', description: `Admin viewed document file: ${filename}`, ipAddress: ip });
+    if (records[0]?.mime_type) {
+      res.setHeader('Content-Type', records[0].mime_type);
+    }
     return res.sendFile(filePath);
   } catch (err) {
     console.error('Error serving document file to admin:', err);
@@ -261,6 +328,13 @@ async function downloadDocumentFile(req, res) {
   const ip = req.ip;
 
   try {
+    if (path.basename(filename) !== filename) {
+      return res.status(400).json({ success: false, message: 'Invalid document filename' });
+    }
+    const [records] = await pool.query('SELECT id FROM documents WHERE file_path = ? LIMIT 1', [filename]);
+    if (records.length === 0) {
+      return res.status(404).json({ success: false, message: 'Document record not found' });
+    }
     const uploadsDir = path.join(__dirname, '..', 'uploads');
     const filePath = path.join(uploadsDir, filename);
 
@@ -378,4 +452,3 @@ module.exports = {
   updateKycStatus,
   getAuditLogs
 };
-

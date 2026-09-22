@@ -27,6 +27,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS admins (
   id                INT AUTO_INCREMENT PRIMARY KEY,
   username          VARCHAR(50)  NOT NULL UNIQUE,
+  full_name         VARCHAR(100) NULL,
   password_hash     VARCHAR(255) NOT NULL,
   mobile_number     VARCHAR(20)  NOT NULL,
   is_active         BOOLEAN      DEFAULT TRUE,
@@ -89,12 +90,54 @@ CREATE TABLE IF NOT EXISTS otp (
 );
 
 -- ----------------------------------------------------------------
+-- aadhaar_verifications : provider OTP requests and verified profile data.
+-- The Aadhaar number and provider response are encrypted at rest.
+-- ----------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS aadhaar_verifications (
+  id                INT AUTO_INCREMENT PRIMARY KEY,
+  user_id           INT NOT NULL UNIQUE,
+  aadhaar_hash      CHAR(64) NOT NULL,
+  request_id        VARCHAR(255) NOT NULL,
+  profile_data_enc  LONGTEXT NULL,
+  status            ENUM('OTP_SENT', 'VERIFIED') NOT NULL DEFAULT 'OTP_SENT',
+  expires_at        DATETIME NOT NULL,
+  verified_at       DATETIME NULL,
+  created_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  CONSTRAINT fk_aadhaar_verifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- PAN verification is kept separately so submission can prove that the
+-- verified PAN is the same PAN supplied at final submission.
+CREATE TABLE IF NOT EXISTS pan_verifications (
+  id                INT AUTO_INCREMENT PRIMARY KEY,
+  user_id           INT NOT NULL UNIQUE,
+  pan_hash          CHAR(64) NOT NULL,
+  pan_status        VARCHAR(20) NOT NULL,
+  aadhaar_seeding_status VARCHAR(20) NOT NULL,
+  provider_data_enc LONGTEXT NULL,
+  verified_at       DATETIME NOT NULL,
+  CONSTRAINT fk_pan_verifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Customer declaration is persisted server-side; the browser cannot grant
+-- itself permission to skip this KYC gate.
+CREATE TABLE IF NOT EXISTS aadhaar_pan_linkage (
+  id                INT AUTO_INCREMENT PRIMARY KEY,
+  user_id           INT NOT NULL UNIQUE,
+  is_linked         BOOLEAN NOT NULL DEFAULT FALSE,
+  confirmed_at      DATETIME NULL,
+  CONSTRAINT fk_aadhaar_pan_linkage_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- ----------------------------------------------------------------
 -- activity_logs : audit trail for security compliance
 -- ----------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS activity_logs (
   id           INT AUTO_INCREMENT PRIMARY KEY,
   customer_id  INT NULL,
   admin_id     INT NULL,
+  actor_type   ENUM('CUSTOMER', 'ADMIN') NOT NULL DEFAULT 'CUSTOMER',
   action       VARCHAR(100) NOT NULL,
   description  VARCHAR(255) NULL,
   ip_address   VARCHAR(50) NULL,
@@ -115,4 +158,3 @@ CREATE TABLE IF NOT EXISTS kyc_requests (
   submitted_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_kyc_requests_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 );
-

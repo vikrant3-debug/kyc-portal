@@ -37,7 +37,7 @@ export default function App() {
         <Route path="/aadhaar-pan-link" element={<ProtectedRoute><AadhaarPanLinkage /></ProtectedRoute>} />
         <Route path="/upload-documents" element={<ProtectedRoute><UploadDocuments /></ProtectedRoute>} />
         <Route path="/review-confirm" element={<ProtectedRoute><ReviewConfirm /></ProtectedRoute>} />
-        <Route path="/final-submit" element={<ProtectedRoute><FinalSubmit /></ProtectedRoute>} />
+        <Route path="/final-submit" element={<Navigate to="/review-confirm" replace />} />
         <Route path="/success" element={<ProtectedRoute><SuccessPage /></ProtectedRoute>} />
 
         {/* Admin Routes */}

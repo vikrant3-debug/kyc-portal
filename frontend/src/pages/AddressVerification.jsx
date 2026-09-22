@@ -1,118 +1,143 @@
-// frontend/src/pages/AddressVerification.jsx
-// Handles Address Verification step in the KYC flow.
-// Asks: "Is your current address the same as your Aadhaar address?"
-// Yes -> proceed to PAN verification on button click.
-// No -> shows State/City dependent dropdowns and detailed address fields.
+// Aadhaar-first address verification. A verified Aadhaar address is shown before
+// customers choose whether a different current address needs to be supplied.
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Stepper from '../components/Stepper';
+import { getVerifiedAadhaarProfile } from '../services/api';
+import indiaStatesDistricts from '../data/indiaStatesDistricts.json';
 
-const CITY_OPTIONS = {
-  Maharashtra: [
-    'RUI', 'Pune', 'Ajara', 'Jalna', 'Karad', 'Latur', 'PALUS', 'Thane',
-    'AKIWAT', 'Hupari', 'KABNUR', 'Mumbai', 'Nashik', 'RUKADI', 'Sangli',
-    'Shirol', 'Sulkud', 'Gargoti', 'Kumbhoj', 'Solapur', 'Kolhapur',
-    'UCHAGAON', 'Kurundwad', 'Gadhinglaj', 'Jaysingpur', 'Ahilyanagar',
-    'Gandhinagar', 'Hatkanangale', 'Ichalkaranji', 'Pattankadoli',
-    'Peth Vadgaon', 'Chhatrapati Sambhajinagar'
-  ],
-  Karnataka: [
-    'Hubli', 'ATHANI', 'Nipani', 'BORGAON', 'Belgaum', 'HARUGERI', 'Shirguppi', 'Chikodi'
-  ]
-};
+function readStoredProfile() {
+  try {
+    return JSON.parse(sessionStorage.getItem('verified_aadhaar_profile') || 'null');
+  } catch {
+    return null;
+  }
+}
+
+function addressLines(address) {
+  if (!address) return [];
+  return [
+    address.house,
+    address.loc,
+    address.street,
+    address.landmark,
+    address.vtc,
+    address.subdist,
+    address.dist,
+    address.state,
+    address.pc,
+    address.country
+  ].filter(Boolean);
+}
 
 export default function AddressVerification() {
   const navigate = useNavigate();
-  const [sameAsAadhaar, setSameAsAadhaar] = useState(null); // 'yes' | 'no' | null
+  const [sameAsAadhaar, setSameAsAadhaar] = useState(null);
   const [stateName, setStateName] = useState('');
-  const [city, setCity] = useState('');
+  const [district, setDistrict] = useState('');
   const [houseNo, setHouseNo] = useState('');
   const [streetAddress, setStreetAddress] = useState('');
   const [pincode, setPincode] = useState('');
-  const [district, setDistrict] = useState('');
+  const [aadhaarAddress, setAadhaarAddress] = useState(null);
+  const [addressLoading, setAddressLoading] = useState(true);
   const [error, setError] = useState('');
 
+  const selectedState = useMemo(
+    () => indiaStatesDistricts.find((state) => state.name === stateName),
+    [stateName]
+  );
+  const districts = selectedState?.districts || [];
+
   useEffect(() => {
-    const isSame = sessionStorage.getItem('kyc_address_same');
-    if (isSame === 'true') {
-      setSameAsAadhaar('yes');
-    } else if (isSame === 'false') {
-      setSameAsAadhaar('no');
-      const savedAddressRaw = sessionStorage.getItem('kyc_current_address');
-      if (savedAddressRaw) {
+    const loadAadhaarAddress = async () => {
+      const storedProfile = readStoredProfile();
+      if (storedProfile?.address) {
+        setAadhaarAddress(storedProfile.address);
+        setAddressLoading(false);
+      } else {
         try {
-          const addr = JSON.parse(savedAddressRaw);
-          if (addr.state) setStateName(addr.state);
-          if (addr.city) setCity(addr.city);
-          if (addr.houseNo) setHouseNo(addr.houseNo);
-          if (addr.streetAddress) setStreetAddress(addr.streetAddress);
-          if (addr.pincode) setPincode(addr.pincode);
-          if (addr.district) setDistrict(addr.district);
-        } catch (e) {}
+          const response = await getVerifiedAadhaarProfile();
+          const profile = response.data.profile || {};
+          const { profile_image, ...profileWithoutImage } = profile;
+          sessionStorage.setItem('verified_aadhaar_profile', JSON.stringify(profileWithoutImage));
+          setAadhaarAddress(profile.address || null);
+        } catch {
+          setError('Could not load your verified Aadhaar address. Please verify Aadhaar again.');
+        } finally {
+          setAddressLoading(false);
+        }
       }
-    }
+
+      const same = sessionStorage.getItem('kyc_address_same');
+      if (same === 'true') {
+        setSameAsAadhaar('yes');
+      } else if (same === 'false') {
+        setSameAsAadhaar('no');
+        try {
+          const saved = JSON.parse(sessionStorage.getItem('kyc_current_address') || 'null');
+          if (saved) {
+            setStateName(saved.state || '');
+            setDistrict(saved.district || '');
+            setHouseNo(saved.houseNo || '');
+            setStreetAddress(saved.streetAddress || '');
+            setPincode(saved.pincode || '');
+          }
+        } catch {}
+      }
+    };
+    loadAadhaarAddress();
   }, []);
 
-  const handleStateChange = (e) => {
-    const selectedState = e.target.value;
-    setStateName(selectedState);
-    setCity(''); // reset dependent city selection
+  const handleStateChange = (event) => {
+    setStateName(event.target.value);
+    setDistrict('');
   };
 
-  const handlePincodeChange = (e) => {
-    const val = e.target.value.replace(/\D/g, '');
-    if (val.length <= 6) setPincode(val);
+  const handlePincodeChange = (event) => {
+    const value = event.target.value.replace(/\D/g, '');
+    if (value.length <= 6) setPincode(value);
+  };
+
+  const chooseSameAddress = (value) => {
+    setSameAsAadhaar(value);
+    setError('');
   };
 
   const handleContinue = () => {
     setError('');
-
     if (sameAsAadhaar === null) {
-      setError('Please select whether your current address is the same as your Aadhaar address');
+      setError('Please select whether your current address is the same as your Aadhaar address.');
       return;
     }
 
-    if (sameAsAadhaar === 'no') {
-      if (!stateName) {
-        setError('Please select your State');
+    if (sameAsAadhaar === 'yes') {
+      if (!aadhaarAddress) {
+        setError('Your verified Aadhaar address is unavailable. Please verify Aadhaar again.');
         return;
       }
-      if (!city) {
-        setError('Please select your City');
-        return;
-      }
-      if (!houseNo.trim()) {
-        setError('Please enter House / Flat No., Building Name');
-        return;
-      }
-      if (!streetAddress.trim()) {
-        setError('Please enter Street Address / Area / Landmark');
-        return;
-      }
-      if (!pincode || pincode.length !== 6) {
-        setError('Please enter a valid 6-digit PIN Code');
-        return;
-      }
-      if (!district.trim()) {
-        setError('Please enter District');
-        return;
-      }
-
-      sessionStorage.setItem('kyc_address_same', 'false');
-      sessionStorage.setItem('kyc_current_address', JSON.stringify({
-        state: stateName,
-        city,
-        houseNo,
-        streetAddress,
-        pincode,
-        district
-      }));
-    } else {
       sessionStorage.setItem('kyc_address_same', 'true');
+      sessionStorage.setItem('kyc_aadhaar_address', JSON.stringify(aadhaarAddress));
+      sessionStorage.removeItem('kyc_current_address');
+      navigate('/verify-pan');
+      return;
     }
 
+    if (!stateName) return setError('Please select your State.');
+    if (!district) return setError('Please select your District.');
+    if (!houseNo.trim()) return setError('Please enter House / Flat No., Building Name.');
+    if (!streetAddress.trim()) return setError('Please enter Street Address / Area / Landmark.');
+    if (pincode.length !== 6) return setError('Please enter a valid 6-digit PIN Code.');
+
+    sessionStorage.setItem('kyc_address_same', 'false');
+    sessionStorage.setItem('kyc_current_address', JSON.stringify({
+      state: stateName,
+      district,
+      houseNo,
+      streetAddress,
+      pincode
+    }));
     navigate('/verify-pan');
   };
 
@@ -125,151 +150,69 @@ export default function AddressVerification() {
           <h1 className="title-lg">Address Verification</h1>
           <p className="subtitle">Confirm your current communication address for KYC verification.</p>
 
-          <div className="form-group" style={{ marginBottom: 24 }}>
+          <div className="card-grey" style={{ marginTop: 20, backgroundColor: '#F0F5FA', borderColor: '#C9D8EF', padding: 16 }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: 16, color: '#244D86' }}>Aadhaar Address</h3>
+            {addressLoading ? (
+              <p style={{ margin: 0, color: '#667085', fontSize: 14 }}>Loading verified Aadhaar address...</p>
+            ) : aadhaarAddress ? (
+              <p style={{ margin: 0, color: '#344054', fontSize: 14, lineHeight: 1.55 }}>
+                {addressLines(aadhaarAddress).join(', ')}
+              </p>
+            ) : (
+              <p style={{ margin: 0, color: '#B42318', fontSize: 14 }}>Verified Aadhaar address is unavailable.</p>
+            )}
+          </div>
+
+          <div className="form-group" style={{ marginTop: 24, marginBottom: 24 }}>
             <label className="form-label" style={{ fontSize: 15, fontWeight: 600 }}>
               Is your current address the same as your Aadhaar address?
             </label>
             <div className="radio-group" style={{ display: 'flex', gap: 20, marginTop: 10 }}>
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 20px',
-                  borderRadius: 8,
-                  border: sameAsAadhaar === 'yes' ? '2px solid #2D5F9E' : '1px solid #D0D5DD',
-                  backgroundColor: sameAsAadhaar === 'yes' ? '#F0F5FA' : '#FFF',
-                  cursor: 'pointer',
-                  fontWeight: 600
-                }}
-              >
-                <input
-                  type="radio"
-                  name="sameAsAadhaar"
-                  value="yes"
-                  checked={sameAsAadhaar === 'yes'}
-                  onChange={() => { setSameAsAadhaar('yes'); setError(''); }}
-                />
-                Yes
-              </label>
-
-              <label
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '10px 20px',
-                  borderRadius: 8,
-                  border: sameAsAadhaar === 'no' ? '2px solid #2D5F9E' : '1px solid #D0D5DD',
-                  backgroundColor: sameAsAadhaar === 'no' ? '#F0F5FA' : '#FFF',
-                  cursor: 'pointer',
-                  fontWeight: 600
-                }}
-              >
-                <input
-                  type="radio"
-                  name="sameAsAadhaar"
-                  value="no"
-                  checked={sameAsAadhaar === 'no'}
-                  onChange={() => { setSameAsAadhaar('no'); setError(''); }}
-                />
-                No
-              </label>
+              {['yes', 'no'].map((value) => (
+                <label key={value} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 20px', borderRadius: 8, border: sameAsAadhaar === value ? '2px solid #2D5F9E' : '1px solid #D0D5DD', backgroundColor: sameAsAadhaar === value ? '#F0F5FA' : '#FFF', cursor: 'pointer', fontWeight: 600 }}>
+                  <input type="radio" name="sameAsAadhaar" value={value} checked={sameAsAadhaar === value} onChange={() => chooseSameAddress(value)} />
+                  {value === 'yes' ? 'Yes' : 'No'}
+                </label>
+              ))}
             </div>
           </div>
 
           {sameAsAadhaar === 'no' && (
             <div className="current-address-form" style={{ borderTop: '1px solid #EAECF0', paddingTop: 20 }}>
               <h3 style={{ fontSize: 16, fontWeight: 600, color: '#101828', marginBottom: 16 }}>Current Address Details</h3>
-
               <div className="form-group">
                 <label className="form-label">State</label>
                 <select className="form-select" value={stateName} onChange={handleStateChange}>
                   <option value="">Select State</option>
-                  <option value="Maharashtra">Maharashtra</option>
-                  <option value="Karnataka">Karnataka</option>
+                  {indiaStatesDistricts.map((state) => <option key={state.code} value={state.name}>{state.name}</option>)}
                 </select>
               </div>
-
-              <div className="form-group">
-                <label className="form-label">City</label>
-                <select
-                  className="form-select"
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  disabled={!stateName}
-                >
-                  <option value="">{stateName ? 'Select City' : 'Select State First'}</option>
-                  {stateName && CITY_OPTIONS[stateName]?.map((cityName) => (
-                    <option key={cityName} value={cityName}>{cityName}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">House / Flat No., Building Name</label>
-                <input
-                  className="form-input"
-                  type="text"
-                  value={houseNo}
-                  onChange={(e) => setHouseNo(e.target.value)}
-                  placeholder="e.g. Flat 302, Green Acres"
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">Street Address / Area / Landmark</label>
-                <input
-                  className="form-input"
-                  type="text"
-                  value={streetAddress}
-                  onChange={(e) => setStreetAddress(e.target.value)}
-                  placeholder="e.g. MG Road, Near City Mall"
-                />
-              </div>
-
-              <div className="form-group">
-                <label className="form-label">PIN Code</label>
-                <input
-                  className="form-input"
-                  type="text"
-                  value={pincode}
-                  onChange={handlePincodeChange}
-                  maxLength={6}
-                  placeholder="6-digit PIN code"
-                />
-              </div>
-
               <div className="form-group">
                 <label className="form-label">District</label>
-                <input
-                  className="form-input"
-                  type="text"
-                  value={district}
-                  onChange={(e) => setDistrict(e.target.value)}
-                  placeholder="Enter District"
-                />
+                <select className="form-select" value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!stateName}>
+                  <option value="">{stateName ? 'Select District' : 'Select State First'}</option>
+                  {districts.map((item) => <option key={item.code} value={item.name}>{item.name}</option>)}
+                </select>
+              </div>
+              <div className="form-group">
+                <label className="form-label">House / Flat No., Building Name</label>
+                <input className="form-input" type="text" value={houseNo} onChange={(event) => setHouseNo(event.target.value)} placeholder="e.g. Flat 302, Green Acres" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">Street Address / Area / Landmark</label>
+                <input className="form-input" type="text" value={streetAddress} onChange={(event) => setStreetAddress(event.target.value)} placeholder="e.g. MG Road, Near City Mall" />
+              </div>
+              <div className="form-group">
+                <label className="form-label">PIN Code</label>
+                <input className="form-input" type="text" value={pincode} onChange={handlePincodeChange} maxLength={6} placeholder="6-digit PIN code" />
               </div>
             </div>
           )}
 
           {error && <p className="error-text" style={{ marginTop: 12 }}>{error}</p>}
-
           <div className="btn-row" style={{ marginTop: 24 }}>
-            <button
-              type="button"
-              className="btn btn-outline"
-              onClick={() => navigate('/verify-aadhaar')}
-            >
-              Back
-            </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={handleContinue}
-            >
-              Continue to PAN Verification
-            </button>
+            <button type="button" className="btn btn-outline" onClick={() => navigate('/verify-aadhaar')}>Back</button>
+            <button type="button" className="btn btn-primary" disabled={addressLoading} onClick={handleContinue}>Continue to PAN Verification</button>
           </div>
         </div>
       </div>

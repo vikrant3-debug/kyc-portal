@@ -47,9 +47,9 @@ export default function AadhaarVerification() {
 
     setLoading(true);
     try {
-      const res = await requestAadhaarVerification(aadhaarNumber);
-      setMaskedMobile(res.data.maskedMobile || '');
-      if (res.data.debugOtp) console.log('[DEV] Aadhaar OTP:', res.data.debugOtp);
+      const response = await requestAadhaarVerification(aadhaarNumber);
+      setMaskedMobile(response.data.maskedMobile || '');
+      if (response.data.debugOtp) console.log('[DEV] Aadhaar OTP:', response.data.debugOtp);
       setIsOtpSent(true);
     } catch (err) {
       setError(err.response?.data?.message || 'Could not send OTP for Aadhaar verification');
@@ -61,7 +61,11 @@ export default function AadhaarVerification() {
   const handleVerifyOtp = async (otp) => {
     setOtpError('');
     try {
-      await confirmAadhaarVerification(aadhaarNumber, otp);
+      const res = await confirmAadhaarVerification(aadhaarNumber, otp);
+      // Keep the small, non-image part available while the customer progresses.
+      // The complete provider response is encrypted and retained on the backend.
+      const { profile_image, ...profileWithoutImage } = res.data.profile || {};
+      sessionStorage.setItem('verified_aadhaar_profile', JSON.stringify(profileWithoutImage));
       setIsVerified(true);
       setIsOtpSent(false);
     } catch (err) {
@@ -72,8 +76,7 @@ export default function AadhaarVerification() {
   const handleResendOtp = async () => {
     setOtpError('');
     try {
-      const res = await requestAadhaarVerification(aadhaarNumber);
-      if (res.data.debugOtp) console.log('[DEV] Resent Aadhaar OTP:', res.data.debugOtp);
+      await requestAadhaarVerification(aadhaarNumber);
     } catch (err) {
       setOtpError(err.response?.data?.message || 'Could not resend OTP');
     }
@@ -92,7 +95,7 @@ export default function AadhaarVerification() {
         <div className="card" style={{ maxWidth: 500, margin: '0 auto' }}>
           <h1 className="title-lg">Aadhaar Card Verification</h1>
           <p className="subtitle">
-            Enter your 12-digit Aadhaar Card number below to receive an authentication OTP on your registered mobile number.
+            Enter your 12-digit Aadhaar Card number below. The OTP will be sent by the Aadhaar provider to the mobile number linked with it.
           </p>
 
           <form onSubmit={handleSendOtp}>

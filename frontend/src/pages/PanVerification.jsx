@@ -3,30 +3,17 @@
 // User enters 10-character PAN number, requests OTP, verifies in modal,
 // and proceeds to document upload.
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import Stepper from '../components/Stepper';
-import OtpModal from '../components/OtpModal';
-import { requestPanVerification, confirmPanVerification } from '../services/api';
+import { requestPanVerification } from '../services/api';
 
 export default function PanVerification() {
   const navigate = useNavigate();
   const [panNumber, setPanNumber] = useState('');
-  const [isOtpSent, setIsOtpSent] = useState(false);
-  const [isVerified, setIsVerified] = useState(false);
-  const [maskedMobile, setMaskedMobile] = useState('');
   const [error, setError] = useState('');
-  const [otpError, setOtpError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    const saved = sessionStorage.getItem('verified_pan_number');
-    if (saved) {
-      setPanNumber(saved);
-      setIsVerified(true);
-    }
-  }, []);
 
   const handlePanChange = (e) => {
     setError('');
@@ -36,7 +23,7 @@ export default function PanVerification() {
     }
   };
 
-  const handleSendOtp = async (e) => {
+  const handleVerifyPan = async (e) => {
     if (e) e.preventDefault();
     setError('');
 
@@ -48,40 +35,14 @@ export default function PanVerification() {
     setLoading(true);
     try {
       const res = await requestPanVerification(panNumber);
-      setMaskedMobile(res.data.maskedMobile || '');
-      if (res.data.debugOtp) console.log('[DEV] PAN OTP:', res.data.debugOtp);
-      setIsOtpSent(true);
+      sessionStorage.setItem('verified_pan_number', res.data.panNumber);
+      sessionStorage.setItem('kyc_aadhaar_pan_linked', String(String(res.data.aadhaarSeedingStatus || '').toUpperCase() === 'YES'));
+      navigate('/aadhaar-pan-link');
     } catch (err) {
-      setError(err.response?.data?.message || 'Could not send OTP for PAN verification');
+      setError(err.response?.data?.message || 'Could not verify PAN. Please try again.');
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleVerifyOtp = async (otp) => {
-    setOtpError('');
-    try {
-      await confirmPanVerification(panNumber, otp);
-      setIsVerified(true);
-      setIsOtpSent(false);
-    } catch (err) {
-      setOtpError(err.response?.data?.message || 'OTP verification failed');
-    }
-  };
-
-  const handleResendOtp = async () => {
-    setOtpError('');
-    try {
-      const res = await requestPanVerification(panNumber);
-      if (res.data.debugOtp) console.log('[DEV] Resent PAN OTP:', res.data.debugOtp);
-    } catch (err) {
-      setOtpError(err.response?.data?.message || 'Could not resend OTP');
-    }
-  };
-
-  const handleContinue = () => {
-    sessionStorage.setItem('verified_pan_number', panNumber);
-    navigate('/aadhaar-pan-link');
   };
 
   return (
@@ -92,10 +53,10 @@ export default function PanVerification() {
         <div className="card" style={{ maxWidth: 500, margin: '0 auto' }}>
           <h1 className="title-lg">PAN Card Verification</h1>
           <p className="subtitle">
-            Enter your 10-character Permanent Account Number (PAN) to receive an authentication OTP.
+            Enter your 10-character Permanent Account Number (PAN). We will verify it securely with the PAN provider.
           </p>
 
-          <form onSubmit={handleSendOtp}>
+          <form onSubmit={handleVerifyPan}>
             <div className="form-group">
               <label className="form-label">PAN Number</label>
               <div className="input-row">
@@ -105,34 +66,22 @@ export default function PanVerification() {
                   value={panNumber}
                   onChange={handlePanChange}
                   maxLength={10}
-                  disabled={isVerified || loading}
+                  disabled={loading}
                   placeholder="e.g. ABCDE1234F"
                   autoComplete="off"
                   style={{ textTransform: 'uppercase' }}
                 />
-                {isVerified ? (
-                  <span className="badge-verified">✓ Verified</span>
-                ) : (
-                  <button
-                    type="submit"
-                    className="btn-outline-small"
-                    disabled={loading || panNumber.length !== 10}
-                  >
-                    {loading ? 'Sending...' : 'Send OTP'}
-                  </button>
-                )}
+                <button
+                  type="submit"
+                  className="btn-outline-small"
+                  disabled={loading || panNumber.length !== 10}
+                >
+                  {loading ? 'Verifying...' : 'Verify PAN'}
+                </button>
               </div>
             </div>
 
             {error && <p className="error-text">{error}</p>}
-
-            {isVerified && (
-              <div className="card-grey" style={{ marginTop: 16, backgroundColor: '#E8F5E9', borderColor: '#81C784' }}>
-                <p style={{ margin: 0, color: '#2E7D32', fontWeight: 600, fontSize: 14 }}>
-                  ✓ PAN Card authenticated successfully. Click Continue to proceed to Aadhaar–PAN linkage verification.
-                </p>
-              </div>
-            )}
 
           <div className="btn-row" style={{ marginTop: 24 }}>
             <button
@@ -142,30 +91,13 @@ export default function PanVerification() {
             >
               Back
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={!isVerified}
-              onClick={handleContinue}
-            >
-              Continue to Linkage Status
+            <button type="submit" className="btn btn-primary" disabled={loading || panNumber.length !== 10}>
+              {loading ? 'Verifying PAN...' : 'Verify PAN & Continue'}
             </button>
           </div>
           </form>
         </div>
       </div>
-
-      {isOtpSent && (
-        <OtpModal
-          title="PAN Verification OTP"
-          subtitle={maskedMobile ? `OTP sent to mobile ${maskedMobile}` : 'OTP sent to mobile linked with PAN'}
-          expirySeconds={120}
-          onVerify={handleVerifyOtp}
-          onResend={handleResendOtp}
-          onCancel={() => setIsOtpSent(false)}
-          errorMessage={otpError}
-        />
-      )}
     </>
   );
 }

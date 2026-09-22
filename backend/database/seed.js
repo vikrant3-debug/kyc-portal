@@ -1,17 +1,10 @@
 // backend/database/seed.js
-// Script to insert 4 sample customers and 1 admin account for testing.
+// Script to prepare the admin account and database compatibility updates.
 // Run with: node database/seed.js (from the backend/ folder)
 
 const bcrypt = require('bcrypt');
 const pool = require('../config/db');
 require('dotenv').config();
-
-const sampleUsers = [
-  { customerNumber: 'CUST1001', registeredMobile: '9999999999' },
-  { customerNumber: 'CUST1002', registeredMobile: '8888888888' },
-  { customerNumber: 'CUST1003', registeredMobile: '7777777777' },
-  { customerNumber: 'CUST1004', registeredMobile: '6666666666' }
-];
 
 const adminUser = {
   username: 'admin',
@@ -38,7 +31,7 @@ async function seed() {
       await pool.query(`ALTER TABLE admins ADD COLUMN mobile_number VARCHAR(20) NOT NULL DEFAULT ''`);
     } catch (e) {}
     try {
-      await pool.query(`ALTER TABLE admins MODIFY COLUMN full_name VARCHAR(100) NULL`);
+      await pool.query(`ALTER TABLE admins ADD COLUMN full_name VARCHAR(100) NULL`);
     } catch (e) {}
 
     // Ensure users table allows null/empty pan_number_hash
@@ -54,6 +47,9 @@ async function seed() {
     } catch (e) {
       // ignore if column exists
     }
+    try {
+      await pool.query(`ALTER TABLE activity_logs ADD COLUMN actor_type ENUM('CUSTOMER', 'ADMIN') NOT NULL DEFAULT 'CUSTOMER'`);
+    } catch (e) {}
 
     // Ensure otp has admin_id, nullable user_id, and ADMIN_LOGIN purpose
     try {
@@ -66,15 +62,49 @@ async function seed() {
       await pool.query(`ALTER TABLE otp MODIFY COLUMN purpose ENUM('LOGIN', 'PAN_VERIFICATION', 'AADHAAR_VERIFICATION', 'ADMIN_LOGIN') NOT NULL`);
     } catch (e) {}
 
-    // Seed Customers
-    for (const u of sampleUsers) {
-      await pool.query(
-        `INSERT INTO users (customer_number, registered_mobile, pan_number_hash)
-         VALUES (?, ?, '')
-         ON DUPLICATE KEY UPDATE registered_mobile = VALUES(registered_mobile)`,
-        [u.customerNumber, u.registeredMobile]
-      );
-    }
+    // Stores the provider request ID and its verified profile response separately
+    // from local simulated OTP records.
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS aadhaar_verifications (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL UNIQUE,
+        aadhaar_hash CHAR(64) NOT NULL,
+        request_id VARCHAR(255) NOT NULL,
+        profile_data_enc LONGTEXT NULL,
+        status ENUM('OTP_SENT', 'VERIFIED') NOT NULL DEFAULT 'OTP_SENT',
+        expires_at DATETIME NOT NULL,
+        verified_at DATETIME NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        CONSTRAINT fk_aadhaar_verifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS pan_verifications (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL UNIQUE,
+        pan_hash CHAR(64) NOT NULL,
+        pan_status VARCHAR(20) NOT NULL,
+        aadhaar_seeding_status VARCHAR(20) NOT NULL,
+        provider_data_enc LONGTEXT NULL,
+        verified_at DATETIME NOT NULL,
+        CONSTRAINT fk_pan_verifications_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
+    // Existing installs created before PAN-provider support need these columns.
+    try { await pool.query(`ALTER TABLE pan_verifications ADD COLUMN pan_status VARCHAR(20) NOT NULL DEFAULT 'VALID'`); } catch (e) {}
+    try { await pool.query(`ALTER TABLE pan_verifications ADD COLUMN aadhaar_seeding_status VARCHAR(20) NOT NULL DEFAULT 'UNKNOWN'`); } catch (e) {}
+    try { await pool.query(`ALTER TABLE pan_verifications ADD COLUMN provider_data_enc LONGTEXT NULL`); } catch (e) {}
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS aadhaar_pan_linkage (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL UNIQUE,
+        is_linked BOOLEAN NOT NULL DEFAULT FALSE,
+        confirmed_at DATETIME NULL,
+        CONSTRAINT fk_aadhaar_pan_linkage_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+      )
+    `);
 
     // Seed Admin
     const adminPasswordHash = await bcrypt.hash(adminUser.password, 10);
@@ -85,9 +115,8 @@ async function seed() {
       [adminUser.username, adminPasswordHash, adminUser.mobileNumber]
     );
 
-    console.log('✅ Seed Complete!');
-    console.log('\n--- Test Customers ---');
-    sampleUsers.forEach((u) => console.log(`Cust No: ${u.customerNumber} | Mobile: ${u.registeredMobile}`));
+    console.log('✅ Database bootstrap complete.');
+    console.log('Customer records are created automatically at login.');
     console.log('\n--- Admin Account ---');
     console.log(`Username: ${adminUser.username} | Password: ${adminUser.password} | Mobile: ${adminUser.mobileNumber}\n`);
     process.exit(0);
@@ -98,4 +127,3 @@ async function seed() {
 }
 
 seed();
-

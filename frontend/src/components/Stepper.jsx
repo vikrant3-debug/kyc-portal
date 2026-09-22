@@ -1,7 +1,7 @@
 // frontend/src/components/Stepper.jsx
 // Shows progress through the 6-step KYC flow. Purely presentational.
 
-const STEPS = ['Aadhaar', 'Address', 'PAN', 'Linkage', 'Upload', 'Review', 'Submit'];
+const STEPS = ['Aadhaar', 'Address', 'PAN', 'Linkage', 'Upload', 'Review'];
 
 export default function Stepper({ currentStep }) {
   // currentStep: 1-5 (maps to the 5 visible stages after login/OTP)

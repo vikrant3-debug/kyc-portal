@@ -45,7 +45,7 @@ export default function OtpVerification() {
       <div className="center-page">
         <OtpModal
           title="Verify OTP"
-          subtitle={maskedMobile ? `OTP sent to ${maskedMobile}` : 'OTP sent to your registered mobile number'}
+          subtitle={maskedMobile ? `OTP sent to ${maskedMobile}` : 'OTP sent to the mobile number entered'}
           expirySeconds={120}
           onVerify={handleVerify}
           onResend={handleResend}
