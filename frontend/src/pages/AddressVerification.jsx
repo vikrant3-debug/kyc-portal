@@ -27,9 +27,15 @@ function addressLines(address) {
     address.subdist,
     address.dist,
     address.state,
-    address.pc,
+    address.zip || address.pc,
     address.country
   ].filter(Boolean);
+}
+
+// Every field in the "different address" branch is enforced on Continue; the red
+// asterisk makes that visible before the customer clicks Continue.
+function RequiredMark() {
+  return <span style={{ color: 'var(--error-red)' }}> *</span>;
 }
 
 export default function AddressVerification() {
@@ -181,30 +187,44 @@ export default function AddressVerification() {
             <div className="current-address-form" style={{ borderTop: '1px solid #EAECF0', paddingTop: 20 }}>
               <h3 style={{ fontSize: 16, fontWeight: 600, color: '#101828', marginBottom: 16 }}>Current Address Details</h3>
               <div className="form-group">
-                <label className="form-label">State</label>
-                <select className="form-select" value={stateName} onChange={handleStateChange}>
+                <label className="form-label">State<RequiredMark /></label>
+                <select className="form-select" value={stateName} onChange={handleStateChange} required>
                   <option value="">Select State</option>
                   {indiaStatesDistricts.map((state) => <option key={state.code} value={state.name}>{state.name}</option>)}
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">District</label>
-                <select className="form-select" value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!stateName}>
+                <label className="form-label">District<RequiredMark /></label>
+                <select className="form-select" value={district} onChange={(event) => setDistrict(event.target.value)} disabled={!stateName} required>
                   <option value="">{stateName ? 'Select District' : 'Select State First'}</option>
                   {districts.map((item) => <option key={item.code} value={item.name}>{item.name}</option>)}
                 </select>
               </div>
               <div className="form-group">
-                <label className="form-label">House / Flat No., Building Name</label>
-                <input className="form-input" type="text" value={houseNo} onChange={(event) => setHouseNo(event.target.value)} placeholder="e.g. Flat 302, Green Acres" />
+                <label className="form-label">House / Flat No., Building Name<RequiredMark /></label>
+                <input className="form-input" type="text" value={houseNo} onChange={(event) => setHouseNo(event.target.value)} placeholder="e.g. Flat 302, Green Acres" required />
               </div>
               <div className="form-group">
-                <label className="form-label">Street Address / Area / Landmark</label>
-                <input className="form-input" type="text" value={streetAddress} onChange={(event) => setStreetAddress(event.target.value)} placeholder="e.g. MG Road, Near City Mall" />
+                <label className="form-label">Street Address / Area / Landmark<RequiredMark /></label>
+                <input className="form-input" type="text" value={streetAddress} onChange={(event) => setStreetAddress(event.target.value)} placeholder="e.g. MG Road, Near City Mall" required />
               </div>
               <div className="form-group">
-                <label className="form-label">PIN Code</label>
-                <input className="form-input" type="text" value={pincode} onChange={handlePincodeChange} maxLength={6} placeholder="6-digit PIN code" />
+                <label className="form-label">PIN Code<RequiredMark /></label>
+                <input
+                  className="form-input"
+                  type="text"
+                  inputMode="numeric"
+                  value={pincode}
+                  onChange={handlePincodeChange}
+                  maxLength={6}
+                  required
+                  placeholder="6-digit PIN code"
+                  autoComplete="postal-code"
+                  style={{ borderColor: error && error.toLowerCase().includes('pin') ? 'var(--error-red)' : undefined }}
+                />
+                {error && error.toLowerCase().includes('pin') && (
+                  <p style={{ margin: '4px 0 0', color: 'var(--error-red)', fontSize: 12 }}>{error}</p>
+                )}
               </div>
             </div>
           )}

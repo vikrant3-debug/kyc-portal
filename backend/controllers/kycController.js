@@ -18,6 +18,66 @@ function generateRequestId() {
 }
 
 // POST /submit-kyc   Body: { declarationAccepted: true, aadhaarNumber, panNumber, occupation, annualIncome, currentAddress, ... }
+// GET /kyc-status
+// Used by the frontend as a gate before letting a customer walk the KYC flow:
+// pending/approved KYC must not be resubmitted, no matter which customer number
+// they log in with, as long as it is the same verified Aadhaar identity.
+async function getKycStatus(req, res) {
+  const { customerId } = req.user;
+
+  try {
+    // 1. This account's own request status (latest one).
+    const [ownReqs] = await pool.query(
+      'SELECT request_id, status, submitted_at FROM kyc_requests WHERE user_id = ? ORDER BY submitted_at DESC LIMIT 1',
+      [customerId]
+    );
+
+    // 2. Identity-level status: does the verified Aadhaar on this account have an
+    //    active or approved KYC under ANY account?
+    const [aadhaarRows] = await pool.query(
+      `SELECT aadhaar_hash FROM aadhaar_verifications
+       WHERE user_id = ? AND status = 'VERIFIED'
+       ORDER BY id DESC LIMIT 1`,
+      [customerId]
+    );
+
+    let identityRequest = null;
+    if (aadhaarRows.length > 0) {
+      const [identityReqs] = await pool.query(
+        `SELECT kr.request_id, kr.status, kr.submitted_at, u.customer_number
+         FROM kyc_requests kr
+         JOIN aadhaar_verifications av ON av.user_id = kr.user_id AND av.aadhaar_hash = ?
+         JOIN users u ON u.id = kr.user_id
+         WHERE kr.status IN ('SUBMITTED', 'IN_REVIEW', 'APPROVED')
+         ORDER BY kr.submitted_at DESC
+         LIMIT 1`,
+        [aadhaarRows[0].aadhaar_hash]
+    );
+      identityRequest = identityReqs[0] || null;
+    }
+
+    const canSubmit =
+      (ownReqs.length === 0 || !['SUBMITTED', 'IN_REVIEW', 'APPROVED'].includes(ownReqs[0].status)) &&
+      (!identityRequest || identityRequest.status === 'REJECTED');
+
+    return res.json({
+      success: true,
+      canSubmit,
+      ownRequest: ownReqs[0] || null,
+      // The request the customer must be told about (own, else any account on the same Aadhaar).
+      blockingRequest: (ownReqs[0] && ['SUBMITTED', 'IN_REVIEW', 'APPROVED'].includes(ownReqs[0].status))
+        ? { ...ownReqs[0], scope: 'OWN' }
+        : (identityRequest && identityRequest.status !== 'REJECTED')
+          ? { ...identityRequest, scope: 'IDENTITY' }
+          : null
+    });
+  } catch (err) {
+    console.error('KYC status check error:', err);
+    return res.status(500).json({ success: false, message: 'Server error checking KYC status' });
+  }
+}
+
+// POST /submit-kyc
 async function submitKyc(req, res) {
   const { customerId } = req.user;
   const {
@@ -49,6 +109,32 @@ async function submitKyc(req, res) {
     if (aadhaarVerification.length === 0 || panVerification.length === 0) {
       return res.status(403).json({ success: false, message: 'Complete Aadhaar, PAN, and Aadhaar–PAN linkage verification before submitting' });
     }
+
+    // Identity-level duplicate check: if the SAME verified Aadhaar already has an
+    // active or approved KYC under ANY account, do not allow a second KYC.
+    // (A per-user check alone is bypassed by logging in with a different customer
+    // number and re-verifying the same Aadhaar.)
+    const [identityReqs] = await pool.query(
+      `SELECT kr.request_id, kr.status, u.customer_number
+       FROM kyc_requests kr
+       JOIN aadhaar_verifications av ON av.user_id = kr.user_id AND av.aadhaar_hash = ?
+       JOIN users u ON u.id = kr.user_id
+       WHERE kr.status IN ('SUBMITTED', 'IN_REVIEW', 'APPROVED')
+       ORDER BY kr.submitted_at DESC
+       LIMIT 1`,
+      [verificationHash(aadhaarNumber)]
+    );
+    if (identityReqs.length > 0) {
+      const idReq = identityReqs[0];
+      if (idReq.status === 'APPROVED') {
+        return res.status(400).json({ success: false, message: `Your Aadhaar is already KYC-verified and approved (Request ${idReq.request_id}).` });
+      }
+      return res.status(400).json({
+        success: false,
+        message: `This Aadhaar already has an active KYC request (${idReq.request_id}) under process.`
+      });
+    }
+
     // Check if user already has an active or approved KYC request
     const [existingReqs] = await pool.query(
       'SELECT request_id, status FROM kyc_requests WHERE user_id = ? AND status IN ("SUBMITTED", "IN_REVIEW", "APPROVED") ORDER BY submitted_at DESC LIMIT 1',
@@ -144,7 +230,7 @@ async function submitKyc(req, res) {
 
     const [docs] = await pool.query('SELECT document_type FROM documents WHERE user_id = ?', [customerId]);
     const uploadedTypes = docs.map(d => d.document_type);
-    const required = ['PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK'];
+    const required = ['PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'CUSTOMER_PHOTO'];
     const missing = required.filter(r => !uploadedTypes.includes(r));
 
     if (missing.length > 0) {
@@ -180,4 +266,4 @@ async function submitKyc(req, res) {
   }
 }
 
-module.exports = { submitKyc };
+module.exports = { submitKyc, getKycStatus };

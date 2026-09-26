@@ -10,16 +10,26 @@ const pool = require('../config/db');
 const { generateOtp, getOtpExpiry, sendOtp } = require('../utils/otp');
 const { encrypt, decrypt, maskValue } = require('../utils/encryption');
 const { logActivity } = require('../utils/activityLogger');
+const { verifyCaptcha } = require('./captchaController');
 require('dotenv').config();
 
 // POST /api/admin/login
-// Body: { username, password }
+// Body: { username, password, captchaInput, captchaToken }
 async function adminLogin(req, res) {
-  const { username, password } = req.body;
+  const { username, password, captchaInput, captchaToken } = req.body;
   const ip = req.ip;
 
   if (!username || !password) {
     return res.status(400).json({ success: false, message: 'Username and password are required' });
+  }
+
+  // CAPTCHA is checked before any credential lookup so automated attempts are
+  // rejected without revealing whether the submitted credentials are valid.
+  if (!captchaInput || !captchaToken) {
+    return res.status(400).json({ success: false, message: 'Please enter the captcha code shown' });
+  }
+  if (!verifyCaptcha(captchaToken, captchaInput)) {
+    return res.status(400).json({ success: false, message: 'Incorrect or expired captcha. Please try again.' });
   }
 
   try {
@@ -46,7 +56,7 @@ async function adminLogin(req, res) {
     await logActivity({ adminId: admin.id, action: 'ADMIN_LOGIN_INIT', description: `Admin login initiated from IP: ${ip}`, ipAddress: ip });
 
     const adminPreAuthToken = jwt.sign(
-      { adminId: admin.id, username: admin.username, role: 'ADMIN', otpVerified: false },
+      { adminId: admin.id, username: admin.username, role: 'ADMIN', adminRole: admin.admin_role || 'KYC_ADMIN', otpVerified: false },
       process.env.JWT_SECRET,
       { expiresIn: '10m' }
     );
@@ -101,7 +111,7 @@ async function verifyAdminOtp(req, res) {
     const admin = adminRows[0];
 
     const adminAccessToken = jwt.sign(
-      { adminId: admin.id, username: admin.username, role: 'ADMIN', otpVerified: true },
+      { adminId: admin.id, username: admin.username, role: 'ADMIN', adminRole: admin.admin_role || 'KYC_ADMIN', otpVerified: true },
       process.env.JWT_SECRET,
       { expiresIn: process.env.JWT_EXPIRES_IN || '2h' }
     );
@@ -112,7 +122,8 @@ async function verifyAdminOtp(req, res) {
       success: true,
       message: 'Admin authenticated successfully',
       token: adminAccessToken,
-      username: admin.username
+      username: admin.username,
+      adminRole: admin.admin_role || 'KYC_ADMIN'
     });
   } catch (err) {
     console.error('Admin OTP verification error:', err);
@@ -161,17 +172,52 @@ function maskEmailStr(email) {
 }
 
 // GET /api/admin/kyc-requests
+// Returns the LATEST 50 applications, optionally bounded by a submitted-date
+// range (?fromDate=&toDate=, YYYY-MM-DD, max span 30 days) so large archives
+// are browsed instead of dumped.
+const KYC_LIST_LIMIT = 50;
+const KYC_LIST_MAX_RANGE_DAYS = 30;
+
 async function getKycRequests(req, res) {
   const { adminId } = req.admin;
   const ip = req.ip;
+  const { fromDate, toDate } = req.query;
+
+  // Validate the optional date window before touching the database.
+  const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+  let rangeStart = null;
+  let rangeEnd = null;
+  if (fromDate && DATE_RE.test(fromDate)) rangeStart = `${fromDate} 00:00:00`;
+  if (toDate && DATE_RE.test(toDate)) rangeEnd = `${toDate} 23:59:59`;
+  if ((fromDate && !rangeStart) || (toDate && !rangeEnd)) {
+    return res.status(400).json({ success: false, message: 'Invalid date format, expected YYYY-MM-DD' });
+  }
+  if (rangeStart && rangeEnd) {
+    const spanDays = (new Date(rangeEnd) - new Date(rangeStart)) / (24 * 60 * 60 * 1000);
+    if (spanDays < 0) {
+      return res.status(400).json({ success: false, message: 'From date must be on or before the To date' });
+    }
+    if (spanDays > KYC_LIST_MAX_RANGE_DAYS) {
+      return res.status(400).json({ success: false, message: 'Date range cannot exceed 30 days' });
+    }
+  }
+
+  const where = [];
+  const params = [];
+  if (rangeStart) { where.push('r.submitted_at >= ?'); params.push(rangeStart); }
+  if (rangeEnd) { where.push('r.submitted_at <= ?'); params.push(rangeEnd); }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
   try {
     const [requests] = await pool.query(
-      `SELECT r.id, r.request_id, r.user_id, r.status, r.declaration_accepted, r.submitted_at,
+      `SELECT r.id, r.request_id, r.user_id, r.status, r.rejection_reason, r.declaration_accepted, r.submitted_at,
               u.customer_number, u.registered_mobile
        FROM kyc_requests r
        JOIN users u ON r.user_id = u.id
-       ORDER BY r.submitted_at DESC`
+       ${whereSql}
+       ORDER BY r.submitted_at DESC
+       LIMIT ${KYC_LIST_LIMIT}`,
+      params
     );
 
     // Fetch customer details and documents for each request
@@ -234,9 +280,11 @@ async function getKycRequests(req, res) {
           permanentAddress: decrypt(row.permanent_address_enc),
           mailingAddress: decrypt(row.mailing_address_enc),
           gender: row.gender || aadhaarGender,
-          panNumber: maskValue(rawPan, 3, 2),
-          aadhaarNumber: maskValue(rawAadhaar, 2, 4),
-          mobileNumber: maskValue(rawMobile, 2, 2),
+          // Full values are shown in the review popup so the admin can verify
+          // digits against the uploaded document images before approving.
+          panNumber: rawPan,
+          aadhaarNumber: rawAadhaar,
+          mobileNumber: rawMobile,
           occupation: decrypt(row.occupation_enc),
           annualIncome: decrypt(row.annual_income_enc)
         };
@@ -248,7 +296,7 @@ async function getKycRequests(req, res) {
           gender: aadhaarGender,
           panNumber: 'N/A',
           aadhaarNumber: 'N/A',
-          mobileNumber: maskValue(reqItem.registered_mobile, 2, 2),
+          mobileNumber: reqItem.registered_mobile,
           occupation: 'N/A',
           annualIncome: 'N/A'
         };
@@ -272,6 +320,7 @@ async function getKycRequests(req, res) {
         customerNumber: reqItem.customer_number,
         registeredMobile: maskValue(reqItem.registered_mobile, 2, 2),
         status: reqItem.status,
+        rejectionReason: reqItem.rejection_reason || null,
         declarationAccepted: !!reqItem.declaration_accepted,
         submittedAt: reqItem.submitted_at,
         customerDetails,
@@ -280,7 +329,13 @@ async function getKycRequests(req, res) {
     }
 
     // Clean retrieval without redundant polling log clutter
-    return res.json({ success: true, requests: fullRequests });
+    return res.json({
+      success: true,
+      requests: fullRequests,
+      limitedTo: KYC_LIST_LIMIT,
+      fromDate: rangeStart ? rangeStart.slice(0, 10) : null,
+      toDate: rangeEnd ? rangeEnd.slice(0, 10) : null
+    });
   } catch (err) {
     console.error('Error fetching KYC requests for admin:', err);
     return res.status(500).json({ success: false, message: 'Server error fetching KYC requests' });
@@ -385,15 +440,25 @@ async function logAdminAction(req, res) {
 
 // PUT /api/admin/kyc-requests/:id/status
 // Body: { status } ('APPROVED' | 'REJECTED' | 'IN_REVIEW' | 'SUBMITTED')
+const REJECTION_REASONS = ['INVALID_DOCUMENT', 'INVALID_CUSTOMER'];
+
 async function updateKycStatus(req, res) {
   const { adminId } = req.admin;
   const { id } = req.params;
-  const { status } = req.body;
+  const { status, rejectionReason } = req.body;
   const ip = req.ip;
 
   const validStatuses = ['SUBMITTED', 'IN_REVIEW', 'APPROVED', 'REJECTED'];
   if (!validStatuses.includes(status)) {
     return res.status(400).json({ success: false, message: 'Invalid status value' });
+  }
+
+  // A rejection must always carry one of the fixed reasons; other transitions
+  // must not carry a stale reason from a previous rejection.
+  if (status === 'REJECTED') {
+    if (!rejectionReason || !REJECTION_REASONS.includes(rejectionReason)) {
+      return res.status(400).json({ success: false, message: 'Please select a rejection reason (Invalid document or Invalid customer)' });
+    }
   }
 
   try {
@@ -403,13 +468,15 @@ async function updateKycStatus(req, res) {
     }
 
     const requestItem = rows[0];
-    await pool.query('UPDATE kyc_requests SET status = ? WHERE id = ?', [status, id]);
+    const reasonValue = status === 'REJECTED' ? rejectionReason : null;
+    await pool.query('UPDATE kyc_requests SET status = ?, rejection_reason = ? WHERE id = ?', [status, reasonValue, id]);
 
     await logActivity({
       adminId,
       customerId: requestItem.user_id,
       action: 'ADMIN_UPDATE_STATUS',
-      description: `Admin updated Application ${requestItem.request_id} status to ${status}`,
+      description: `Admin updated Application ${requestItem.request_id} status to ${status}` +
+        (status === 'REJECTED' ? ` (Reason: ${rejectionReason})` : ''),
       ipAddress: ip
     });
 
@@ -421,23 +488,149 @@ async function updateKycStatus(req, res) {
 }
 
 // GET /api/admin/activity-logs
-// Returns entire security audit trail showing exact IP addresses
+// Server-side pagination + filters (date range, action type) so the browser
+// never loads the whole audit trail at once.
+// SUPER_ADMIN sees every log; KYC_ADMIN sees only their own audit trail.
+// Query params: page, pageSize (10-100), fromDate, toDate (YYYY-MM-DD), action (ALL|VIEW|DOWNLOAD|REVIEW|STATUS|AUTH)
 async function getAuditLogs(req, res) {
+  const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+  const pageSize = Math.min(100, Math.max(10, parseInt(req.query.pageSize, 10) || 20));
+  const { fromDate, toDate, action } = req.query;
+
+  const where = [];
+  const params = [];
+
+  // Role scoping: a KYC admin is limited to actions performed by their own account.
+  if (req.admin.adminRole !== 'SUPER_ADMIN') {
+    where.push('l.admin_id = ?');
+    params.push(req.admin.adminId);
+  }
+
+  if (fromDate && /^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+    where.push('l.created_at >= ?');
+    params.push(`${fromDate} 00:00:00`);
+  }
+  if (toDate && /^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+    where.push('l.created_at <= ?');
+    params.push(`${toDate} 23:59:59`);
+  }
+
+  switch (action) {
+    case 'VIEW':
+      where.push('l.action = ?');
+      params.push('ADMIN_VIEW_DOCUMENT');
+      break;
+    case 'DOWNLOAD':
+      where.push('l.action = ?');
+      params.push('ADMIN_DOWNLOAD_DOCUMENT');
+      break;
+    case 'REVIEW':
+      where.push('l.action = ?');
+      params.push('ADMIN_REVIEW_APPLICATION');
+      break;
+    case 'STATUS':
+      where.push('l.action = ?');
+      params.push('ADMIN_UPDATE_STATUS');
+      break;
+    case 'AUTH':
+      where.push('(l.action LIKE ? OR l.action LIKE ?)');
+      params.push('%LOGIN%', '%OTP%');
+      break;
+    default:
+      break; // ALL
+  }
+
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+
   try {
+    const [[{ total }]] = await pool.query(
+      `SELECT COUNT(*) AS total FROM activity_logs l ${whereSql}`,
+      params
+    );
+
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+
     const [logs] = await pool.query(
       `SELECT l.id, l.customer_id, l.admin_id, l.actor_type, l.action, l.description, l.ip_address, l.created_at,
               u.customer_number, a.username AS admin_username
        FROM activity_logs l
        LEFT JOIN users u ON l.customer_id = u.id
        LEFT JOIN admins a ON l.admin_id = a.id
+       ${whereSql}
        ORDER BY l.id DESC
-       LIMIT 100`
+       LIMIT ? OFFSET ?`,
+      [...params, pageSize, offset]
     );
 
-    return res.json({ success: true, logs });
+    return res.json({ success: true, logs, total, page: safePage, pageSize, totalPages, scope: req.admin.adminRole === 'SUPER_ADMIN' ? 'ALL' : 'OWN' });
   } catch (err) {
     console.error('Error fetching audit logs:', err);
     return res.status(500).json({ success: false, message: 'Server error fetching audit logs' });
+  }
+}
+
+// GET /api/admin/users   (SUPER_ADMIN only)
+// Lists all admin users with their role and active status.
+async function getAdminUsers(req, res) {
+  try {
+    const [admins] = await pool.query(
+      `SELECT id, username, full_name, mobile_number, admin_role, is_active, created_at
+       FROM admins ORDER BY id ASC`
+    );
+    return res.json({ success: true, admins });
+  } catch (err) {
+    console.error('Error listing admin users:', err);
+    return res.status(500).json({ success: false, message: 'Server error listing admin users' });
+  }
+}
+
+// POST /api/admin/users   (SUPER_ADMIN only)
+// Body: { username, password, fullName, mobileNumber, role }
+// Creates a new KYC admin (or super admin) who then logs in through the same
+// username + password + mobile OTP flow as any other admin.
+async function createAdminUser(req, res) {
+  const { adminId } = req.admin;
+  const ip = req.ip;
+  const { username, password, fullName, mobileNumber, role } = req.body;
+
+  if (!username || !password || !mobileNumber) {
+    return res.status(400).json({ success: false, message: 'Username, password and mobile number are required' });
+  }
+  if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(String(username).trim())) {
+    return res.status(400).json({ success: false, message: 'Username must be 3-50 characters (letters, numbers, dot, dash, underscore)' });
+  }
+  if (String(password).length < 8) {
+    return res.status(400).json({ success: false, message: 'Password must be at least 8 characters' });
+  }
+  if (!/^\d{10}$/.test(String(mobileNumber).trim())) {
+    return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });
+  }
+  const normalizedRole = role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'KYC_ADMIN';
+
+  try {
+    const passwordHash = await bcrypt.hash(String(password), 10);
+    await pool.query(
+      `INSERT INTO admins (username, password_hash, mobile_number, full_name, admin_role)
+       VALUES (?, ?, ?, ?, ?)`,
+      [String(username).trim(), passwordHash, String(mobileNumber).trim(), fullName ? String(fullName).trim() : null, normalizedRole]
+    );
+
+    await logActivity({
+      adminId,
+      action: 'ADMIN_USER_CREATED',
+      description: `Admin user '${String(username).trim()}' created with role ${normalizedRole}`,
+      ipAddress: ip
+    });
+
+    return res.status(201).json({ success: true, message: `Admin user '${String(username).trim()}' created with role ${normalizedRole}` });
+  } catch (err) {
+    if (err.code === 'ER_DUP_ENTRY') {
+      return res.status(409).json({ success: false, message: 'That username is already taken' });
+    }
+    console.error('Error creating admin user:', err);
+    return res.status(500).json({ success: false, message: 'Server error creating admin user' });
   }
 }
 
@@ -450,5 +643,7 @@ module.exports = {
   downloadDocumentFile,
   logAdminAction,
   updateKycStatus,
-  getAuditLogs
+  getAuditLogs,
+  getAdminUsers,
+  createAdminUser
 };

@@ -40,6 +40,11 @@ export default function Login() {
       return;
     }
 
+    if (!/^\d{8}$/.test(customerNumber)) {
+      setError('Customer ID must be exactly 8 digits');
+      return;
+    }
+
     if (mobileNumber.length !== 10) {
       setError('Please enter a valid 10-digit mobile number');
       return;
@@ -81,9 +86,11 @@ export default function Login() {
               <input
                 className="form-input"
                 type="text"
+                inputMode="numeric"
                 value={customerNumber}
-                onChange={(e) => setCustomerNumber(e.target.value)}
-                placeholder="Enter customer ID"
+                onChange={(e) => setCustomerNumber(e.target.value.replace(/\D/g, ''))}
+                placeholder="8-digit customer ID"
+                maxLength={8}
                 autoComplete="off"
               />
             </div>

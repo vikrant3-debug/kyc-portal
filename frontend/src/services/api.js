@@ -50,17 +50,20 @@ export const uploadDocuments = (formData) =>
 
 // ---------- Final submit (Step 6) ----------
 export const submitKyc = (payload) => api.post('/submit-kyc', typeof payload === 'object' ? payload : { declarationAccepted: payload });
+export const getKycStatus = () => api.get('/kyc-status');
 
 // ---------- Activity logs ----------
 export const getActivityLogs = () => api.get('/activity-logs');
 
 // ---------- Admin Portal APIs ----------
-export const adminLogin = (username, password) => api.post('/admin/login', { username, password });
+export const adminLogin = (username, password, captchaInput, captchaToken) => api.post('/admin/login', { username, password, captchaInput, captchaToken });
 export const verifyAdminOtp = (otp) => api.post('/admin/verify-otp', { otp });
 export const resendAdminOtp = () => api.post('/admin/resend-otp');
-export const getAdminKycRequests = () => api.get('/admin/kyc-requests');
-export const updateAdminKycStatus = (id, status) => api.put(`/admin/kyc-requests/${id}/status`, { status });
-export const getAdminAuditLogs = () => api.get('/admin/activity-logs');
+export const getAdminKycRequests = (params) => api.get('/admin/kyc-requests', { params });
+export const updateAdminKycStatus = (id, status, rejectionReason) => api.put(`/admin/kyc-requests/${id}/status`, { status, rejectionReason });
+export const getAdminAuditLogs = (params) => api.get('/admin/activity-logs', { params });
+export const getAdminUsers = () => api.get('/admin/users');
+export const createAdminUser = (payload) => api.post('/admin/users', payload);
 export const logAdminAction = (action, description, customerId) =>
   api.post('/admin/log-action', { action, description, customerId });
 // Fetch document bytes through Axios so the JWT stays in the Authorization

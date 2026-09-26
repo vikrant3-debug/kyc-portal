@@ -46,12 +46,25 @@ function adminAuthMiddleware(req, res, next) {
     if (decoded.role !== 'ADMIN' || !decoded.otpVerified) {
       return res.status(403).json({ success: false, message: 'Admin authorization required' });
     }
-    req.admin = decoded; // { adminId, username, role: 'ADMIN', otpVerified: true }
+    req.admin = decoded; // { adminId, username, role: 'ADMIN', adminRole: 'SUPER_ADMIN'|'KYC_ADMIN', otpVerified: true }
     next();
   } catch (err) {
     return res.status(401).json({ success: false, message: 'Invalid or expired admin token' });
   }
 }
 
-module.exports = { authMiddleware, requireOtpVerified, adminAuthMiddleware };
+// Role guard layered on top of adminAuthMiddleware, e.g. requireRole('SUPER_ADMIN').
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.admin) {
+      return res.status(401).json({ success: false, message: 'Admin authentication required' });
+    }
+    if (!roles.includes(req.admin.adminRole)) {
+      return res.status(403).json({ success: false, message: 'You do not have permission to perform this action' });
+    }
+    next();
+  };
+}
+
+module.exports = { authMiddleware, requireOtpVerified, adminAuthMiddleware, requireRole };
 

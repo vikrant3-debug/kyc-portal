@@ -11,9 +11,11 @@ const {
   downloadDocumentFile,
   logAdminAction,
   updateKycStatus,
-  getAuditLogs
+  getAuditLogs,
+  getAdminUsers,
+  createAdminUser
 } = require('../controllers/adminController');
-const { authMiddleware, adminAuthMiddleware } = require('../middleware/auth');
+const { authMiddleware, adminAuthMiddleware, requireRole } = require('../middleware/auth');
 
 // Auth routes (unprotected / pre-auth)
 router.post('/login', adminLogin);
@@ -27,6 +29,10 @@ router.get('/documents/:filename/download', adminAuthMiddleware, downloadDocumen
 router.post('/log-action', adminAuthMiddleware, logAdminAction);
 router.put('/kyc-requests/:id/status', adminAuthMiddleware, updateKycStatus);
 router.get('/activity-logs', adminAuthMiddleware, getAuditLogs);
+
+// Super-admin-only management routes
+router.get('/users', adminAuthMiddleware, requireRole('SUPER_ADMIN'), getAdminUsers);
+router.post('/users', adminAuthMiddleware, requireRole('SUPER_ADMIN'), createAdminUser);
 
 module.exports = router;
 

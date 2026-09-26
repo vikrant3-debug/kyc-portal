@@ -1,5 +1,5 @@
 // backend/controllers/documentController.js
-// Handles STEP 5: document uploads (PAN card, Aadhaar front, Aadhaar back)
+// Handles STEP 5: document uploads (PAN card, Aadhaar front/back, customer photo)
 
 const pool = require('../config/db');
 const { logActivity } = require('../utils/activityLogger');
@@ -11,7 +11,7 @@ const path = require('path');
 async function uploadDocuments(req, res) {
   const { customerId } = req.user;
   const ip = req.ip;
-  const files = req.files; // { panCard: [...], aadhaarFront: [...], aadhaarBack: [...] }
+  const files = req.files; // { panCard: [...], aadhaarFront: [...], aadhaarBack: [...], customerPhoto: [...] }
 
   if (!files || Object.keys(files).length === 0) {
     return res.status(400).json({ success: false, message: 'No files uploaded' });
@@ -20,7 +20,8 @@ async function uploadDocuments(req, res) {
   const typeMap = {
     panCard: 'PAN_CARD',
     aadhaarFront: 'AADHAAR_FRONT',
-    aadhaarBack: 'AADHAAR_BACK'
+    aadhaarBack: 'AADHAAR_BACK',
+    customerPhoto: 'CUSTOMER_PHOTO'
   };
 
   try {

@@ -1,21 +1,38 @@
 // frontend/src/pages/AdminLogin.jsx
-// Admin authentication page with Username, Password, and Mobile OTP modal.
+// Admin authentication page with Username, Password, Captcha, and Mobile OTP modal.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Navbar from '../components/Navbar';
 import OtpModal from '../components/OtpModal';
-import { adminLogin, verifyAdminOtp, resendAdminOtp } from '../services/api';
+import Captcha from '../components/Captcha';
+import { adminLogin, verifyAdminOtp, resendAdminOtp, getCaptcha } from '../services/api';
 
 export default function AdminLogin() {
   const navigate = useNavigate();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [captchaText, setCaptchaText] = useState('');
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaInput, setCaptchaInput] = useState('');
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [maskedMobile, setMaskedMobile] = useState('');
   const [error, setError] = useState('');
   const [otpError, setOtpError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  const loadCaptcha = async () => {
+    try {
+      const res = await getCaptcha();
+      setCaptchaText(res.data.captchaText);
+      setCaptchaToken(res.data.captchaToken);
+      setCaptchaInput('');
+    } catch (e) {
+      setError('Unable to load captcha. Please check your connection.');
+    }
+  };
+
+  useEffect(() => { loadCaptcha(); }, []);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -26,9 +43,14 @@ export default function AdminLogin() {
       return;
     }
 
+    if (!captchaInput) {
+      setError('Please enter the captcha code shown');
+      return;
+    }
+
     setLoading(true);
     try {
-      const res = await adminLogin(username, password);
+      const res = await adminLogin(username, password, captchaInput, captchaToken);
       sessionStorage.setItem('admin_pre_auth_token', res.data.adminPreAuthToken);
       sessionStorage.setItem('admin_token', res.data.adminPreAuthToken); // transient for OTP route
       setMaskedMobile(res.data.maskedMobile || '');
@@ -36,6 +58,7 @@ export default function AdminLogin() {
       setShowOtpModal(true);
     } catch (err) {
       setError(err.response?.data?.message || 'Admin login failed');
+      loadCaptcha(); // captcha is one-use; always present a fresh one after a failed attempt
     } finally {
       setLoading(false);
     }
@@ -48,6 +71,7 @@ export default function AdminLogin() {
       sessionStorage.removeItem('admin_pre_auth_token');
       sessionStorage.setItem('admin_token', res.data.token);
       sessionStorage.setItem('admin_username', res.data.username);
+      sessionStorage.setItem('admin_role', res.data.adminRole || 'KYC_ADMIN');
       setShowOtpModal(false);
       navigate('/admin/dashboard');
     } catch (err) {
@@ -102,6 +126,19 @@ export default function AdminLogin() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Enter admin password"
+              />
+            </div>
+
+            <div className="form-group">
+              <label className="form-label">Captcha</label>
+              <Captcha captchaText={captchaText} onRefresh={loadCaptcha} />
+              <input
+                className="form-input"
+                type="text"
+                value={captchaInput}
+                onChange={(e) => setCaptchaInput(e.target.value)}
+                placeholder="Enter the code shown above"
+                autoComplete="off"
               />
             </div>
 

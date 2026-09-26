@@ -9,26 +9,61 @@ import {
   getAdminKycRequests,
   updateAdminKycStatus,
   getAdminAuditLogs,
+  getAdminUsers,
+  createAdminUser,
   getAdminDocument,
   downloadAdminDocument,
   logAdminAction
 } from '../services/api';
 
+// Fixed rejection reasons shown to the admin when rejecting a KYC request.
+const REJECTION_REASONS = [
+  { value: 'INVALID_DOCUMENT', label: 'Invalid document' },
+  { value: 'INVALID_CUSTOMER', label: 'Invalid customer' }
+];
+
+// KYC requests are grouped into three review tabs. "Pending" covers everything
+// that still needs an admin decision (newly submitted + in review).
+const REQUEST_TABS = [
+  { key: 'pending', label: 'Pending', statuses: ['SUBMITTED', 'IN_REVIEW'] },
+  { key: 'approved', label: 'Approved', statuses: ['APPROVED'] },
+  { key: 'rejected', label: 'Rejected', statuses: ['REJECTED'] }
+];
+
 export default function AdminDashboard() {
   const navigate = useNavigate();
   const adminUsername = sessionStorage.getItem('admin_username') || 'Admin';
+  const adminRole = sessionStorage.getItem('admin_role') || 'KYC_ADMIN';
+  const isSuperAdmin = adminRole === 'SUPER_ADMIN';
 
-  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'audit'
+  const [activeTab, setActiveTab] = useState('requests'); // 'requests' | 'audit' | 'users'
   const [requests, setRequests] = useState([]);
   const [auditLogs, setAuditLogs] = useState([]);
+  // Audit log filters + pagination (applied server-side, never all rows at once)
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditTotalPages, setAuditTotalPages] = useState(1);
+  const [auditPageSize] = useState(20);
+  const [auditFromDate, setAuditFromDate] = useState('');
+  const [auditToDate, setAuditToDate] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState('ALL');
+
+  // Admin Users management state (super admin only)
+  const [adminUsers, setAdminUsers] = useState([]);
+  const [newUser, setNewUser] = useState({ username: '', password: '', fullName: '', mobileNumber: '', role: 'KYC_ADMIN' });
+  const [creatingUser, setCreatingUser] = useState(false);
+  const [usersMessage, setUsersMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   
   // Filtering & Detail view state
-  const [statusFilter, setStatusFilter] = useState('ALL');
-  const [logFilter, setLogFilter] = useState('ALL');
+  const [requestTab, setRequestTab] = useState('pending'); // 'pending' | 'approved' | 'rejected'
+  // (replaced by auditFromDate/auditToDate/auditActionFilter server-side filters)
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedRequest, setSelectedRequest] = useState(null);
+  // Draft picks inside the detail modal: nothing is saved until Apply is clicked.
+  const [draftStatus, setDraftStatus] = useState('');
+  const [draftRejectionReason, setDraftRejectionReason] = useState('');
   const [updatingStatus, setUpdatingStatus] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -66,30 +101,56 @@ export default function AdminDashboard() {
     };
   }, [selectedRequest?.id]);
 
-  const loadRequests = async () => {
+  // KYC application list: latest 50, optionally narrowed by a submitted-date
+  // window of at most 30 days (validated here and on the server).
+  const KYC_LIST_MAX_RANGE_DAYS = 30;
+  const [reqFromDate, setReqFromDate] = useState('');
+  const [reqToDate, setReqToDate] = useState('');
+
+  const loadRequests = async (fromDate = reqFromDate, toDate = reqToDate) => {
+    if (fromDate && toDate) {
+      const spanDays = (new Date(`${toDate}T23:59:59`) - new Date(`${fromDate}T00:00:00`)) / (24 * 60 * 60 * 1000);
+      if (spanDays > KYC_LIST_MAX_RANGE_DAYS) {
+        setError('Date range cannot exceed 30 days');
+        return;
+      }
+      if (spanDays < 0) {
+        setError('From date must be on or before the To date');
+        return;
+      }
+    }
     setLoading(true);
     setError('');
     try {
-      const res = await getAdminKycRequests();
+      const params = {};
+      if (fromDate) params.fromDate = fromDate;
+      if (toDate) params.toDate = toDate;
+      const res = await getAdminKycRequests(params);
       setRequests(res.data.requests || []);
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) {
         sessionStorage.removeItem('admin_token');
         navigate('/admin/login');
       } else {
-        setError('Failed to load KYC requests');
+        setError(err.response?.data?.message || 'Failed to load KYC requests');
       }
     } finally {
       setLoading(false);
     }
   };
 
-  const loadAuditLogs = async () => {
+  const loadAuditLogs = async (page = auditPage, { fromDate = auditFromDate, toDate = auditToDate, action = auditActionFilter } = {}) => {
     setLoading(true);
     setError('');
     try {
-      const res = await getAdminAuditLogs();
+      const params = { page, pageSize: auditPageSize, action };
+      if (fromDate) params.fromDate = fromDate;
+      if (toDate) params.toDate = toDate;
+      const res = await getAdminAuditLogs(params);
       setAuditLogs(res.data.logs || []);
+      setAuditTotal(res.data.total || 0);
+      setAuditTotalPages(res.data.totalPages || 1);
+      setAuditPage(res.data.page || 1);
     } catch (err) {
       if (err.response?.status === 401 || err.response?.status === 403) {
         sessionStorage.removeItem('admin_token');
@@ -104,17 +165,77 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (activeTab === 'requests') loadRequests();
-    else if (activeTab === 'audit') loadAuditLogs();
+    else if (activeTab === 'audit') loadAuditLogs(1);
+    else if (activeTab === 'users' && isSuperAdmin) loadAdminUsers();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab]);
 
   const handleLogout = () => {
     sessionStorage.removeItem('admin_token');
     sessionStorage.removeItem('admin_username');
+    sessionStorage.removeItem('admin_role');
     navigate('/admin/login');
   };
 
-  const handleSelectRequest = (req) => {
+  // ---- Admin Users management (SUPER_ADMIN only) ----
+  const loadAdminUsers = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await getAdminUsers();
+      setAdminUsers(res.data.admins || []);
+    } catch (err) {
+      if (err.response?.status === 401 || err.response?.status === 403) {
+        sessionStorage.removeItem('admin_token');
+        navigate('/admin/login');
+      } else {
+        setError('Failed to load admin users');
+      }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateAdminUser = async (e) => {
+    e.preventDefault();
+    setUsersMessage('');
+    if (!newUser.username.trim() || !newUser.password || !newUser.mobileNumber.trim()) {
+      setUsersMessage('Username, password and mobile number are required');
+      return;
+    }
+    if (newUser.password.length < 8) {
+      setUsersMessage('Password must be at least 8 characters');
+      return;
+    }
+    if (!/^\d{10}$/.test(newUser.mobileNumber.trim())) {
+      setUsersMessage('Mobile number must be exactly 10 digits');
+      return;
+    }
+    setCreatingUser(true);
+    try {
+      const res = await createAdminUser({
+        username: newUser.username.trim(),
+        password: newUser.password,
+        fullName: newUser.fullName.trim(),
+        mobileNumber: newUser.mobileNumber.trim(),
+        role: newUser.role
+      });
+      setUsersMessage(res.data.message || 'Admin user created');
+      setNewUser({ username: '', password: '', fullName: '', mobileNumber: '', role: 'KYC_ADMIN' });
+      loadAdminUsers();
+    } catch (err) {
+      setUsersMessage(err.response?.data?.message || 'Failed to create admin user');
+    } finally {
+      setCreatingUser(false);
+    }
+  };
+
+  const openRequestDetail = (req) => {
     setSelectedRequest(req);
+    // The modal drafts start from the request's current persisted state.
+    setDraftStatus(req.status);
+    setDraftRejectionReason(req.status === 'REJECTED' ? (req.rejectionReason || '') : '');
+    setStatusMessage('');
     // Explicitly record application review in audit logs
     logAdminAction(
       'ADMIN_REVIEW_APPLICATION',
@@ -123,18 +244,30 @@ export default function AdminDashboard() {
     ).catch(() => {});
   };
 
-  const handleStatusChange = async (requestId, newStatus) => {
+  const closeRequestDetail = () => {
+    setSelectedRequest(null);
+    setDraftStatus('');
+    setDraftRejectionReason('');
+    setStatusMessage('');
+  };
+
+  const handleApplyStatus = async () => {
+    if (!selectedRequest || draftStatus === selectedRequest.status && draftStatus !== 'REJECTED') {
+      return;
+    }
+    if (draftStatus === 'REJECTED' && !draftRejectionReason) {
+      setStatusMessage('Please select a rejection reason first');
+      return;
+    }
     setUpdatingStatus(true);
     setStatusMessage('');
     try {
-      await updateAdminKycStatus(requestId, newStatus);
-      setStatusMessage(`Status updated to ${newStatus}`);
+      await updateAdminKycStatus(selectedRequest.id, draftStatus, draftStatus === 'REJECTED' ? draftRejectionReason : null);
+      setStatusMessage(`Status updated to ${draftStatus}`);
       loadRequests();
-      if (selectedRequest) {
-        setSelectedRequest({ ...selectedRequest, status: newStatus });
-      }
+      setSelectedRequest({ ...selectedRequest, status: draftStatus, rejectionReason: draftStatus === 'REJECTED' ? draftRejectionReason : null });
     } catch (err) {
-      setStatusMessage('Failed to update status');
+      setStatusMessage(err.response?.data?.message || 'Failed to update status');
     } finally {
       setUpdatingStatus(false);
     }
@@ -162,9 +295,15 @@ export default function AdminDashboard() {
     URL.revokeObjectURL(url);
   };
 
+  // Per-tab counts and the filtered list for the active status tab
+  const activeRequestTab = REQUEST_TABS.find((t) => t.key === requestTab) || REQUEST_TABS[0];
+  const tabCounts = Object.fromEntries(
+    REQUEST_TABS.map((t) => [t.key, requests.filter((r) => t.statuses.includes(r.status)).length])
+  );
+
   // Filter requests
   const filteredRequests = requests.filter((r) => {
-    const matchesStatus = statusFilter === 'ALL' || r.status === statusFilter;
+    const matchesStatus = activeRequestTab.statuses.includes(r.status);
     const matchesSearch =
       !searchTerm ||
       r.customerNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -173,15 +312,8 @@ export default function AdminDashboard() {
   });
 
   // Filter audit logs
-  const filteredLogs = auditLogs.filter((log) => {
-    if (logFilter === 'ALL') return true;
-    if (logFilter === 'VIEW') return log.action === 'ADMIN_VIEW_DOCUMENT';
-    if (logFilter === 'DOWNLOAD') return log.action === 'ADMIN_DOWNLOAD_DOCUMENT';
-    if (logFilter === 'REVIEW') return log.action === 'ADMIN_REVIEW_APPLICATION';
-    if (logFilter === 'STATUS') return log.action === 'ADMIN_UPDATE_STATUS';
-    if (logFilter === 'AUTH') return log.action.includes('LOGIN') || log.action.includes('OTP');
-    return true;
-  });
+  // (Audit filtering + pagination happen on the server; the client renders results only.)
+  const filteredLogs = auditLogs;
 
   const getActionBadge = (action) => {
     switch (action) {
@@ -222,7 +354,17 @@ export default function AdminDashboard() {
               KAIJS BANK AUDIT PORTAL
             </span>
             <h1 className="title-lg" style={{ margin: '4px 0 0 0', fontSize: 24 }}>KYC Management Dashboard</h1>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>Logged in as: <strong>{adminUsername}</strong></p>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
+              Logged in as: <strong>{adminUsername}</strong>
+              <span style={{
+                marginLeft: 8, padding: '2px 10px', borderRadius: 12,
+                fontSize: 11, fontWeight: 700,
+                background: isSuperAdmin ? '#FEF3C7' : '#EAF1FB',
+                color: isSuperAdmin ? '#B45309' : '#2D5F9E'
+              }}>
+                {isSuperAdmin ? 'SUPER ADMIN' : 'KYC ADMIN'}
+              </span>
+            </p>
           </div>
           <button className="btn btn-outline-small" onClick={handleLogout} style={{ color: 'var(--error-red)', borderColor: 'var(--error-red)', fontWeight: 600 }}>
             Logout Admin
@@ -243,8 +385,17 @@ export default function AdminDashboard() {
             onClick={() => setActiveTab('audit')}
             style={{ width: 'auto', padding: '10px 24px', minHeight: 42, fontWeight: 600 }}
           >
-            Security Audit Logs ({auditLogs.length})
+            Security Audit Logs{!isSuperAdmin ? ' (My Activity)' : ''}
           </button>
+          {isSuperAdmin && (
+            <button
+              className={`btn ${activeTab === 'users' ? 'btn-primary' : 'btn-outline'}`}
+              onClick={() => setActiveTab('users')}
+              style={{ width: 'auto', padding: '10px 24px', minHeight: 42, fontWeight: 600 }}
+            >
+              Admin Users ({adminUsers.length})
+            </button>
+          )}
         </div>
 
         {error && <p className="error-text">{error}</p>}
@@ -252,35 +403,69 @@ export default function AdminDashboard() {
         {/* TAB 1: KYC Applications */}
         {activeTab === 'requests' && (
           <div>
-            {/* Filters */}
+            {/* Status tabs: Pending / Approved / Rejected */}
             <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
+              {REQUEST_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  className={`btn ${requestTab === tab.key ? 'btn-primary' : 'btn-outline'}`}
+                  onClick={() => setRequestTab(tab.key)}
+                  style={{ width: 'auto', padding: '10px 24px', minHeight: 42, fontWeight: 600 }}
+                >
+                  {tab.label} ({tabCounts[tab.key]})
+                </button>
+              ))}
+            </div>
+
+            {/* Filters: date window (max 30 days) + search + refresh */}
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', marginBottom: 16 }}>
+              <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>From:</label>
+              <input
+                type="date"
+                className="form-input"
+                style={{ width: 160, minHeight: 42, padding: '8px 14px' }}
+                value={reqFromDate}
+                max={reqToDate || undefined}
+                onChange={(e) => setReqFromDate(e.target.value)}
+              />
+              <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>To:</label>
+              <input
+                type="date"
+                className="form-input"
+                style={{ width: 160, minHeight: 42, padding: '8px 14px' }}
+                value={reqToDate}
+                min={reqFromDate || undefined}
+                onChange={(e) => setReqToDate(e.target.value)}
+              />
+              <button
+                className="btn btn-primary"
+                onClick={() => loadRequests()}
+                style={{ width: 'auto', minHeight: 42, padding: '8px 20px', fontSize: 13 }}
+              >
+                Apply
+              </button>
+              <button
+                className="btn btn-outline"
+                onClick={() => {
+                  setReqFromDate('');
+                  setReqToDate('');
+                  loadRequests('', '');
+                }}
+                style={{ width: 'auto', minHeight: 42, padding: '8px 20px', fontSize: 13 }}
+              >
+                Clear
+              </button>
               <input
                 className="form-input"
-                style={{ width: 280, minHeight: 42, padding: '8px 14px' }}
+                style={{ width: 240, minHeight: 42, padding: '8px 14px' }}
                 placeholder="Search Customer / Request ID..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
-              <select
-                className="form-select"
-                style={{ width: 180, minHeight: 42, padding: '8px 14px' }}
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="SUBMITTED">SUBMITTED</option>
-                <option value="IN_REVIEW">IN_REVIEW</option>
-                <option value="APPROVED">APPROVED</option>
-                <option value="REJECTED">REJECTED</option>
-              </select>
-              <button
-                className="btn btn-outline-small"
-                onClick={loadRequests}
-                style={{ minHeight: 42, padding: '8px 18px' }}
-              >
-                Refresh
-              </button>
             </div>
+            <p style={{ fontSize: 12, color: 'var(--text-muted)', margin: '0 0 12px 0' }}>
+              Showing latest {Math.min(filteredRequests.length, 50)} of {filteredRequests.length} applications in this tab (max 50; date range limited to 30 days).
+            </p>
 
             {loading ? (
               <p className="subtitle">Loading applications...</p>
@@ -330,7 +515,7 @@ export default function AdminDashboard() {
                           <td style={{ padding: '12px 16px', textAlign: 'center' }}>
                             <button
                               className="btn btn-outline-small"
-                              onClick={() => handleSelectRequest(req)}
+                              onClick={() => openRequestDetail(req)}
                               style={{ fontWeight: 600 }}
                             >
                               Review &amp; View Images
@@ -357,41 +542,90 @@ export default function AdminDashboard() {
               gap: 12,
               marginBottom: 16
             }}>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>Filter Action:</label>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>From:</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{ width: 160, minHeight: 40, padding: '6px 12px' }}
+                  value={auditFromDate}
+                  max={auditToDate || undefined}
+                  onChange={(e) => setAuditFromDate(e.target.value)}
+                />
+                <label style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>To:</label>
+                <input
+                  type="date"
+                  className="form-input"
+                  style={{ width: 160, minHeight: 40, padding: '6px 12px' }}
+                  value={auditToDate}
+                  min={auditFromDate || undefined}
+                  onChange={(e) => setAuditToDate(e.target.value)}
+                />
                 <select
                   className="form-select"
-                  style={{ width: 220, minHeight: 40, padding: '6px 12px' }}
-                  value={logFilter}
-                  onChange={(e) => setLogFilter(e.target.value)}
+                  style={{ width: 200, minHeight: 40, padding: '6px 12px' }}
+                  value={auditActionFilter}
+                  onChange={(e) => setAuditActionFilter(e.target.value)}
                 >
-                  <option value="ALL">All Actions ({auditLogs.length})</option>
+                  <option value="ALL">All Actions</option>
                   <option value="VIEW">Document Views</option>
                   <option value="DOWNLOAD">Document Downloads</option>
                   <option value="REVIEW">Application Reviews</option>
                   <option value="STATUS">Status Updates</option>
                   <option value="AUTH">Authentication &amp; OTP</option>
                 </select>
+                <button
+                  className="btn btn-primary"
+                  onClick={() => loadAuditLogs(1)}
+                  style={{ width: 'auto', minHeight: 40, padding: '8px 20px', fontSize: 13 }}
+                >
+                  Apply Filters
+                </button>
+                <button
+                  className="btn btn-outline"
+                  onClick={() => {
+                    setAuditFromDate('');
+                    setAuditToDate('');
+                    setAuditActionFilter('ALL');
+                    loadAuditLogs(1, { fromDate: '', toDate: '', action: 'ALL' });
+                  }}
+                  style={{ width: 'auto', minHeight: 40, padding: '8px 20px', fontSize: 13 }}
+                >
+                  Clear
+                </button>
               </div>
+            </div>
 
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+              <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                Showing {auditLogs.length} of {auditTotal} log entries
+              </span>
               <button
-                className="btn btn-primary"
-                onClick={loadAuditLogs}
-                style={{ width: 'auto', minHeight: 40, padding: '8px 20px', fontSize: 13 }}
+                className="btn btn-outline-small"
+                onClick={() => loadAuditLogs()}
+                style={{ minHeight: 38, padding: '6px 16px' }}
               >
                 Refresh Logs
               </button>
             </div>
 
             <div className="info-banner" style={{ marginBottom: 16, fontSize: 13 }}>
-              <strong>Security Audit Compliance:</strong> Full client IP addresses and timestamps are recorded for every review, document view, download, status update, and authentication event.
+              {isSuperAdmin ? (
+                <>
+                  <strong>Security Audit Compliance:</strong> Full client IP addresses and timestamps are recorded for every review, document view, download, status update, and authentication event. As Super Admin you can see the entire audit trail, including other admins' activity.
+                </>
+              ) : (
+                <>
+                  <strong>My Activity Log:</strong> As a KYC Admin you can view your own audit trail only. Document reviews, downloads and status decisions you perform are recorded with full client IP addresses and timestamps.
+                </>
+              )}
             </div>
 
             {loading ? (
               <p className="subtitle">Loading audit logs...</p>
             ) : filteredLogs.length === 0 ? (
               <div className="card-grey" style={{ textAlign: 'center', padding: 30 }}>
-                <p style={{ margin: 0, color: 'var(--text-muted)' }}>No logs found for selected filter.</p>
+                <p style={{ margin: 0, color: 'var(--text-muted)' }}>No logs found for the selected filters.</p>
               </div>
             ) : (
               <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 12, boxShadow: 'var(--shadow-soft)' }}>
@@ -459,6 +693,117 @@ export default function AdminDashboard() {
                 </table>
               </div>
             )}
+
+            {/* Pagination controls */}
+            {!loading && auditTotal > 0 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginTop: 16 }}>
+                <button
+                  className="btn btn-outline-small"
+                  disabled={auditPage <= 1}
+                  onClick={() => loadAuditLogs(auditPage - 1)}
+                  style={{ width: 'auto', minHeight: 40, padding: '8px 20px' }}
+                >
+                  ← Previous
+                </button>
+                <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-dark)' }}>
+                  Page {auditPage} of {auditTotalPages}
+                </span>
+                <button
+                  className="btn btn-outline-small"
+                  disabled={auditPage >= auditTotalPages}
+                  onClick={() => loadAuditLogs(auditPage + 1)}
+                  style={{ width: 'auto', minHeight: 40, padding: '8px 20px' }}
+                >
+                  Next →
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: Admin Users (SUPER_ADMIN only) */}
+        {activeTab === 'users' && isSuperAdmin && (
+          <div>
+            <div className="card" style={{ boxShadow: 'var(--shadow-soft)', marginBottom: 24, padding: 24 }}>
+              <h3 style={{ fontSize: 16, fontWeight: 600, color: '#101828', margin: '0 0 4px 0' }}>Add New Admin User</h3>
+              <p style={{ fontSize: 13, color: 'var(--text-muted)', margin: '0 0 16px 0' }}>
+                New admins sign in with username, password and a mobile OTP sent to the number below.
+              </p>
+              <form onSubmit={handleCreateAdminUser} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Username *</label>
+                  <input className="form-input" value={newUser.username} onChange={(e) => setNewUser({ ...newUser, username: e.target.value })} placeholder="e.g. kyc.officer2" autoComplete="off" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Full Name</label>
+                  <input className="form-input" value={newUser.fullName} onChange={(e) => setNewUser({ ...newUser, fullName: e.target.value })} placeholder="e.g. Priya Sharma" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Mobile Number * (for OTP)</label>
+                  <input className="form-input" inputMode="numeric" maxLength={10} value={newUser.mobileNumber} onChange={(e) => setNewUser({ ...newUser, mobileNumber: e.target.value.replace(/\D/g, '') })} placeholder="10-digit mobile number" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Password * (min 8 chars)</label>
+                  <input className="form-input" type="password" value={newUser.password} onChange={(e) => setNewUser({ ...newUser, password: e.target.value })} placeholder="Set an initial password" />
+                </div>
+                <div className="form-group" style={{ margin: 0 }}>
+                  <label className="form-label">Role *</label>
+                  <select className="form-select" value={newUser.role} onChange={(e) => setNewUser({ ...newUser, role: e.target.value })}>
+                    <option value="KYC_ADMIN">KYC Admin (review & approve/reject)</option>
+                    <option value="SUPER_ADMIN">Super Admin (full access)</option>
+                  </select>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                  <button type="submit" className="btn btn-primary" disabled={creatingUser}>
+                    {creatingUser ? 'Creating...' : 'Create Admin User'}
+                  </button>
+                </div>
+              </form>
+              {usersMessage && (
+                <p style={{ fontSize: 13, fontWeight: 600, marginTop: 12, color: usersMessage.startsWith('Failed') || usersMessage.includes('required') || usersMessage.includes('must be') || usersMessage.includes('taken') ? 'var(--error-red)' : 'var(--success-green)' }}>
+                  {usersMessage}
+                </p>
+              )}
+            </div>
+
+            <div style={{ overflowX: 'auto', background: '#fff', borderRadius: 12, boxShadow: 'var(--shadow-soft)' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+                <thead>
+                  <tr style={{ background: '#EAF1FB', textAlign: 'left', borderBottom: '2px solid var(--border-grey)' }}>
+                    <th style={{ padding: '12px 16px' }}>Username</th>
+                    <th style={{ padding: '12px 16px' }}>Full Name</th>
+                    <th style={{ padding: '12px 16px' }}>Mobile</th>
+                    <th style={{ padding: '12px 16px' }}>Role</th>
+                    <th style={{ padding: '12px 16px' }}>Status</th>
+                    <th style={{ padding: '12px 16px' }}>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {adminUsers.map((u) => (
+                    <tr key={u.id} style={{ borderBottom: '1px solid var(--border-grey)' }}>
+                      <td style={{ padding: '12px 16px', fontWeight: 700, color: 'var(--primary-blue)' }}>{u.username}</td>
+                      <td style={{ padding: '12px 16px' }}>{u.full_name || '—'}</td>
+                      <td style={{ padding: '12px 16px' }}>{u.mobile_number}</td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <span style={{
+                          padding: '4px 10px', borderRadius: 8, fontWeight: 700, fontSize: 11,
+                          background: u.admin_role === 'SUPER_ADMIN' ? '#FEF3C7' : '#EAF1FB',
+                          color: u.admin_role === 'SUPER_ADMIN' ? '#B45309' : '#2D5F9E'
+                        }}>
+                          {u.admin_role}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <span style={{ color: u.is_active ? 'var(--success-green)' : 'var(--error-red)', fontWeight: 600 }}>
+                          {u.is_active ? 'Active' : 'Inactive'}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 16px', color: 'var(--text-muted)', fontSize: 12 }}>{new Date(u.created_at).toLocaleDateString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )}
       </div>
@@ -473,7 +818,7 @@ export default function AdminDashboard() {
               </h2>
               <button
                 style={{ background: 'none', border: 'none', fontSize: 24, cursor: 'pointer', color: 'var(--text-muted)' }}
-                onClick={() => { setSelectedRequest(null); setStatusMessage(''); }}
+                onClick={closeRequestDetail}
               >
                 ✕
               </button>
@@ -489,24 +834,52 @@ export default function AdminDashboard() {
               </span>
             </div>
 
-            {/* Status Change Control */}
+            {/* Status Change Control: pick values first, then Apply saves them */}
             <div className="card-grey" style={{ marginBottom: 20 }}>
               <label className="form-label" style={{ marginBottom: 8 }}>Update Application Status</label>
-              <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <select
                   className="form-select"
-                  value={selectedRequest.status}
-                  onChange={(e) => handleStatusChange(selectedRequest.id, e.target.value)}
+                  value={draftStatus}
+                  onChange={(e) => setDraftStatus(e.target.value)}
                   disabled={updatingStatus}
-                  style={{ flex: 1, minHeight: 44 }}
+                  style={{ flex: 1, minHeight: 44, minWidth: 180 }}
                 >
                   <option value="SUBMITTED">SUBMITTED</option>
                   <option value="IN_REVIEW">IN_REVIEW</option>
                   <option value="APPROVED">APPROVED</option>
                   <option value="REJECTED">REJECTED</option>
                 </select>
+                {draftStatus === 'REJECTED' && (
+                  <select
+                    className="form-select"
+                    value={draftRejectionReason}
+                    onChange={(e) => setDraftRejectionReason(e.target.value)}
+                    disabled={updatingStatus}
+                    style={{ flex: 1, minHeight: 44, minWidth: 180 }}
+                  >
+                    <option value="">Select rejection reason</option>
+                    {REJECTION_REASONS.map((r) => (
+                      <option key={r.value} value={r.value}>{r.label}</option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={handleApplyStatus}
+                  disabled={updatingStatus || (draftStatus === selectedRequest.status && draftStatus !== 'REJECTED')}
+                  style={{ width: 'auto', minHeight: 44, padding: '8px 24px' }}
+                >
+                  {updatingStatus ? 'Saving...' : 'Apply'}
+                </button>
               </div>
-              {statusMessage && <p style={{ fontSize: 13, color: 'var(--success-green)', margin: '6px 0 0 0', fontWeight: 600 }}>{statusMessage}</p>}
+              {draftStatus === 'REJECTED' && !draftRejectionReason && (
+                <p style={{ fontSize: 12, color: 'var(--error-red)', margin: '8px 0 0 0', fontWeight: 600 }}>
+                  A rejection reason is required to apply REJECTED status.
+                </p>
+              )}
+              {statusMessage && <p style={{ fontSize: 13, color: draftStatus === 'REJECTED' && statusMessage.startsWith('Please') ? 'var(--error-red)' : 'var(--success-green)', margin: '6px 0 0 0', fontWeight: 600 }}>{statusMessage}</p>}
             </div>
 
             {/* Customer Details Section */}
@@ -594,7 +967,7 @@ export default function AdminDashboard() {
             </div>
 
             <div style={{ marginTop: 24, textAlign: 'right' }}>
-              <button className="btn btn-outline" onClick={() => { setSelectedRequest(null); setStatusMessage(''); }} style={{ width: 'auto', padding: '8px 24px' }}>
+              <button className="btn btn-outline" onClick={closeRequestDetail} style={{ width: 'auto', padding: '8px 24px' }}>
                 Close Details
               </button>
             </div>

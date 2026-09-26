@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS admins (
   full_name         VARCHAR(100) NULL,
   password_hash     VARCHAR(255) NOT NULL,
   mobile_number     VARCHAR(20)  NOT NULL,
+  admin_role        ENUM('SUPER_ADMIN', 'KYC_ADMIN') NOT NULL DEFAULT 'KYC_ADMIN',
   is_active         BOOLEAN      DEFAULT TRUE,
   created_at        TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
   updated_at        TIMESTAMP    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
@@ -65,7 +66,7 @@ CREATE TABLE IF NOT EXISTS customer_details (
 CREATE TABLE IF NOT EXISTS documents (
   id            INT AUTO_INCREMENT PRIMARY KEY,
   user_id       INT NOT NULL,
-  document_type ENUM('PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK') NOT NULL,
+  document_type ENUM('PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'CUSTOMER_PHOTO') NOT NULL,
   file_path     VARCHAR(500) NOT NULL,
   file_size     INT NOT NULL,
   mime_type     VARCHAR(50) NOT NULL,
@@ -154,6 +155,7 @@ CREATE TABLE IF NOT EXISTS kyc_requests (
   user_id       INT NOT NULL,
   request_id    VARCHAR(50) NOT NULL UNIQUE,   -- e.g. KYC-2026-000123
   status        ENUM('SUBMITTED', 'IN_REVIEW', 'APPROVED', 'REJECTED') DEFAULT 'SUBMITTED',
+  rejection_reason VARCHAR(100) NULL,
   declaration_accepted BOOLEAN DEFAULT FALSE,
   submitted_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT fk_kyc_requests_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

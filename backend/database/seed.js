@@ -9,7 +9,8 @@ require('dotenv').config();
 const adminUser = {
   username: 'admin',
   password: 'adminpassword',
-  mobileNumber: '9876543210'
+  mobileNumber: '9876543210',
+  role: 'SUPER_ADMIN'
 };
 
 async function seed() {
@@ -33,12 +34,31 @@ async function seed() {
     try {
       await pool.query(`ALTER TABLE admins ADD COLUMN full_name VARCHAR(100) NULL`);
     } catch (e) {}
+    // Two-tier admin roles: SUPER_ADMIN manages logs + admin users, KYC_ADMIN
+    // reviews applications. Existing admins default to KYC_ADMIN.
+    try {
+      await pool.query(`ALTER TABLE admins ADD COLUMN admin_role ENUM('SUPER_ADMIN', 'KYC_ADMIN') NOT NULL DEFAULT 'KYC_ADMIN'`);
+    } catch (e) {}
 
     // Ensure users table allows null/empty pan_number_hash
     try {
       await pool.query(`ALTER TABLE users MODIFY COLUMN pan_number_hash VARCHAR(255) NULL`);
     } catch (e) {
       // ignore if already modified
+    }
+
+    // Allow the latest customer photograph as a stored document type
+    try {
+      await pool.query(`ALTER TABLE documents MODIFY COLUMN document_type ENUM('PAN_CARD', 'AADHAAR_FRONT', 'AADHAAR_BACK', 'CUSTOMER_PHOTO') NOT NULL`);
+    } catch (e) {
+      // ignore if already modified
+    }
+
+    // Store why a KYC request was rejected by the admin
+    try {
+      await pool.query(`ALTER TABLE kyc_requests ADD COLUMN rejection_reason VARCHAR(100) NULL`);
+    } catch (e) {
+      // ignore if column exists
     }
 
     // Ensure activity_logs has admin_id
@@ -109,9 +129,9 @@ async function seed() {
     // Seed Admin
     const adminPasswordHash = await bcrypt.hash(adminUser.password, 10);
     await pool.query(
-      `INSERT INTO admins (username, password_hash, mobile_number, full_name)
-       VALUES (?, ?, ?, 'System Admin')
-       ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), mobile_number = VALUES(mobile_number)`,
+      `INSERT INTO admins (username, password_hash, mobile_number, full_name, admin_role)
+       VALUES (?, ?, ?, 'System Admin', 'SUPER_ADMIN')
+       ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), mobile_number = VALUES(mobile_number), admin_role = 'SUPER_ADMIN'`,
       [adminUser.username, adminPasswordHash, adminUser.mobileNumber]
     );
 

@@ -1,5 +1,5 @@
 // frontend/src/pages/UploadDocuments.jsx
-// STEP 5: Upload PAN card image, Aadhaar front image, Aadhaar back image.
+// STEP 5: Upload PAN card image, Aadhaar front/back images and latest customer photo.
 // Shows a preview before upload. Accepts jpg/jpeg/png, max 5 MB each.
 
 import { useEffect, useState } from 'react';
@@ -14,7 +14,12 @@ const MAX_SIZE = 5 * 1024 * 1024; // 5 MB
 const DOC_FIELDS = [
   { key: 'panCard', label: 'PAN Card Image' },
   { key: 'aadhaarFront', label: 'Aadhaar Front Image' },
-  { key: 'aadhaarBack', label: 'Aadhaar Back Image' }
+  { key: 'aadhaarBack', label: 'Aadhaar Back Image' },
+  {
+    key: 'customerPhoto',
+    label: 'Latest Customer Photograph',
+    hint: 'We also need your latest passport-size photo — a clear, front-facing picture taken recently (within the last 6 months), against a plain white or light background.'
+  }
 ];
 
 export default function UploadDocuments() {
@@ -85,7 +90,7 @@ export default function UploadDocuments() {
       return;
     }
     if (!allUploaded) {
-      setError('Please upload all three required identity documents');
+      setError('Please upload all required documents, including your latest customer photograph');
       return;
     }
 
@@ -158,6 +163,9 @@ export default function UploadDocuments() {
           {DOC_FIELDS.map((f) => (
             <div className="upload-box" key={f.key}>
               <label className="form-label" style={{ marginBottom: 8, display: 'block' }}>{f.label}</label>
+              {f.hint && (
+                <p style={{ fontSize: 12, color: '#667085', margin: '0 0 10px', lineHeight: 1.5 }}>{f.hint}</p>
+              )}
               <label className="file-input-label">
                 Choose File
                 <input

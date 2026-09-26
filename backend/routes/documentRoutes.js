@@ -13,7 +13,8 @@ router.post(
   upload.fields([
     { name: 'panCard', maxCount: 1 },
     { name: 'aadhaarFront', maxCount: 1 },
-    { name: 'aadhaarBack', maxCount: 1 }
+    { name: 'aadhaarBack', maxCount: 1 },
+    { name: 'customerPhoto', maxCount: 1 }
   ]),
   uploadDocuments
 );

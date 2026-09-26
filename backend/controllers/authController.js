@@ -10,7 +10,7 @@ const { verifyCaptcha } = require('./captchaController');
 require('dotenv').config();
 
 // POST /login
-// Any customer number + 10-digit mobile can log in. There is no upstream bank
+// Any 8-digit customer number + 10-digit mobile can log in. There is no upstream bank
 // customer lookup, so the submitted pair is captured locally at login.
 // Body: { customerNumber, mobileNumber, captchaToken, captchaInput, termsAccepted }
 async function login(req, res) {
@@ -25,13 +25,13 @@ async function login(req, res) {
     return res.status(400).json({ success: false, message: 'You must accept the Terms and Conditions to proceed' });
   }
 
-  // Basic input hygiene (this does NOT restrict who can log in - any customer number
-  // and mobile number in a valid format is accepted).
+  // Basic input hygiene. Customer numbers are strictly 8 digits; any 8-digit
+  // number + 10-digit mobile in a valid format is accepted.
   const custNo = String(customerNumber).trim().toUpperCase();
   const mobile = String(mobileNumber).trim();
 
-  if (!/^[A-Z0-9_-]{3,50}$/.test(custNo)) {
-    return res.status(400).json({ success: false, message: 'Customer number must be 3-50 characters (letters, numbers, - or _ only)' });
+  if (!/^\d{8}$/.test(custNo)) {
+    return res.status(400).json({ success: false, message: 'Customer number must be exactly 8 digits' });
   }
   if (!/^\d{10}$/.test(mobile)) {
     return res.status(400).json({ success: false, message: 'Mobile number must be exactly 10 digits' });

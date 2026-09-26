@@ -11,6 +11,7 @@ import FinalSubmit from './pages/FinalSubmit';
 import SuccessPage from './pages/SuccessPage';
 import AdminLogin from './pages/AdminLogin';
 import AdminDashboard from './pages/AdminDashboard';
+import KycStatusGate from './components/KycStatusGate';
 
 function ProtectedRoute({ children }) {
   const token = sessionStorage.getItem('kyc_token');
@@ -31,12 +32,14 @@ export default function App() {
         {/* Customer Routes */}
         <Route path="/login" element={<Login />} />
         <Route path="/verify-otp" element={<ProtectedRoute><OtpVerification /></ProtectedRoute>} />
-        <Route path="/verify-aadhaar" element={<ProtectedRoute><AadhaarVerification /></ProtectedRoute>} />
-        <Route path="/address-verification" element={<ProtectedRoute><AddressVerification /></ProtectedRoute>} />
-        <Route path="/verify-pan" element={<ProtectedRoute><PanVerification /></ProtectedRoute>} />
-        <Route path="/aadhaar-pan-link" element={<ProtectedRoute><AadhaarPanLinkage /></ProtectedRoute>} />
-        <Route path="/upload-documents" element={<ProtectedRoute><UploadDocuments /></ProtectedRoute>} />
-        <Route path="/review-confirm" element={<ProtectedRoute><ReviewConfirm /></ProtectedRoute>} />
+        {/* KycStatusGate blocks customers whose KYC is approved or still under process,
+            including the same Aadhaar verified under a different customer number. */}
+        <Route path="/verify-aadhaar" element={<ProtectedRoute><KycStatusGate><AadhaarVerification /></KycStatusGate></ProtectedRoute>} />
+        <Route path="/address-verification" element={<ProtectedRoute><KycStatusGate><AddressVerification /></KycStatusGate></ProtectedRoute>} />
+        <Route path="/verify-pan" element={<ProtectedRoute><KycStatusGate><PanVerification /></KycStatusGate></ProtectedRoute>} />
+        <Route path="/aadhaar-pan-link" element={<ProtectedRoute><KycStatusGate><AadhaarPanLinkage /></KycStatusGate></ProtectedRoute>} />
+        <Route path="/upload-documents" element={<ProtectedRoute><KycStatusGate><UploadDocuments /></KycStatusGate></ProtectedRoute>} />
+        <Route path="/review-confirm" element={<ProtectedRoute><KycStatusGate><ReviewConfirm /></KycStatusGate></ProtectedRoute>} />
         <Route path="/final-submit" element={<Navigate to="/review-confirm" replace />} />
         <Route path="/success" element={<ProtectedRoute><SuccessPage /></ProtectedRoute>} />
 
